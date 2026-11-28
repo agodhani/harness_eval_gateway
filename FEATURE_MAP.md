@@ -44,7 +44,7 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
 | F29 | Dashboard home (`/dashboard`: summary aggregate — KPI strip, weekly spend + runs charts, terminal-mix donut, queue lane, top-5 boards, recent runs) | ✅ | `api/routers/analytics.py` (`GET /api/analytics/summary`), `api/schemas.py` (`DashboardSummary`/`DashboardTotals`/`DashboardWeekPoint`/`DashboardQueue*`/`DashboardTerminalSlice`/`DashboardRecentRun`), `web/app/dashboard/`, `web/lib/dashboard.ts`, `web/lib/api.ts`, `web/components/SiteHeader.tsx`, `web/components/landing/Hero.tsx` | `tests/unit/api/test_summary.py`, `web/lib/dashboard.test.ts` |
 | F30 | Local-run sandbox pacing + budget resilience (queued sandbox status for all-local runs, live `extend_budget`/auto_extend via append-only events, ~80% budget warnings, 500k default budget) | ✅ | `orchestrator/pacing.py` (`local_sandbox_cap`, `claim_queued_sandbox`), `orchestrator/provision.py` (`queue_sandbox`, `spawn_queued`, `_launch`), `orchestrator/lifecycle.py` (`_watch_cells_paced`), `gateway/metering.py` (`budget_state*`, `usage_by_sandbox`), `gateway/main.py` (`_budget_gate`), `orchestrator/monitor.py`, `api/routers/sandboxes.py`, `api/routers/runs.py` (`sandbox_pacing_cap`, per-cell `budget`), `web/app/runs/[id]/RunDetailClient.tsx` | `tests/unit/orchestrator/test_sandbox_pacing.py`, `test_monitor.py` (F30 section), `tests/unit/gateway/test_proxy.py` (F30 section), `tests/unit/api/test_sandboxes.py` |
 | F31 | Timeline compare-mode clock toggle (absolute wall clock vs per-cell relative t+0 — progress-rate comparison across staggered starts) | ✅ | `web/lib/timelineModes.ts`, `web/app/runs/[id]/timeline/{TimelineClient,EventRow,SplitTimeline}.tsx`, `web/components/RunConsoleLive.tsx`, `web/app/globals.css` (`.evc-ev__t`) | `web/lib/timelineModes.test.ts` |
-| F32 | Judge quality: panel scoring + human override + blind A/B votes (`evaluator_models` 1–3 judge panel, per-judge score rows merged to mean+spread, human-score override winning its cell, anonymized pair sessions + dimension votes feeding win/loss + judge-agreement roll-ups) | ✅ | `api/schemas.py`, `api/routers/{runs,results}.py`, `api/modelcheck.py`, `orchestrator/lifecycle.py`, `evaluator/evaluate.py`, `db/models.py` (`Score.judge_model/source/note`, `PairwiseVote`) + migration `c7a9e1b3d5f2`, `web/lib/{api,resubmit}.ts`, `web/app/submit/page.tsx`, `web/app/runs/[id]/results/{ResultsClient,PairReview}.tsx` | `tests/unit/api/test_runs.py`, `test_results.py`, `test_modelcheck.py`, `tests/unit/orchestrator/test_lifecycle.py`, `test_rescore.py`, `tests/unit/evaluator/test_evaluate.py`, `tests/unit/db/test_migrations.py`, `web/lib/resubmit.test.ts` |
+| F32 | Judge quality: panel scoring + human override + blind A/B votes (`evaluator_models` 1–3 judge panel, per-judge score rows merged to mean+spread, human-score override winning its cell, anonymized pair sessions + dimension votes feeding win/loss + judge-agreement roll-ups, same-model warning based on actual participant cells) | ✅ | `api/schemas.py`, `api/routers/{runs,results}.py`, `api/modelcheck.py`, `orchestrator/{lifecycle,matrix}.py`, `evaluator/evaluate.py`, `db/models.py` (`Score.judge_model/source/note`, `PairwiseVote`) + migration `c7a9e1b3d5f2`, `web/lib/{api,modelRows,resubmit}.ts`, `web/app/submit/page.tsx`, `web/app/runs/[id]/RunDetailClient.tsx`, `web/app/runs/[id]/results/{ResultsClient,PairReview}.tsx` | `tests/unit/api/test_runs.py`, `test_results.py`, `test_modelcheck.py`, `tests/unit/orchestrator/test_lifecycle.py`, `test_rescore.py`, `tests/unit/evaluator/test_evaluate.py`, `tests/unit/db/test_migrations.py`, `web/lib/{modelRows,resubmit}.test.ts` |
 
 ## Feature details
 
@@ -55,7 +55,7 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   Alembic base schema (`runs`, `sandboxes`, `events`, `rubrics`, `scores`,
   `artifacts`), pytest + ruff scaffold, Next.js 16 app, GitHub Actions CI
   (backend lint+pytest w/ Postgres service, web lint+build, Playwright e2e).
-- **Where:** `docker-compose.yml`, `Dockerfile`, `db/migrations/`,
+- **Where:** [README Quickstart](README.md#quickstart), `docker-compose.yml`, `Dockerfile`, `db/migrations/`,
   `pyproject.toml`, `.github/workflows/ci.yml`, `web/playwright.config.ts`,
   `web/e2e/smoke.spec.ts`, `tests/`
 - **Theme:** `web/app/globals.css` — dark "instrument panel" tokens
@@ -65,7 +65,15 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   `web/app/landing.css` + `web/components/landing/*` (scripted run-console
   replay in `web/lib/sim.ts`), plain CSS, no framework.
 - **Verify:**
-  - `docker compose up -d` → `curl localhost:8001/health` + `/health/db` ok
+  - Follow README Quickstart → `/health` + `/health/db` ok and `/api/models`
+    lists the pulled Ollama model
+  - `web/e2e/smoke.spec.ts` checks that the landing Quickstart uses the
+    Compose API, builds its sandbox images, and puts the required Linux
+    bridge setup before pulling the model.
+  - Compose waits for the gateway listener before booting the API, so startup
+    recovery can dispatch pending rubric drafts. The smoke tests verify the
+    configured probe requests port 8080 at `/health`; with Docker, they also
+    check that the first API request reaches a delayed gateway.
   - `DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5433/harness_eval alembic upgrade head` → all tables present
   - `uv run pytest` + `uv run ruff check .` green
   - `cd web && npm run lint && npm run build` green
@@ -120,6 +128,9 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   (`RUBRIC_GEN_RETRIES`, default 2) cover transient upstream errors +
   validation failures (error fed back into the prompt), and lenient
   normalization coerces scalar `generated_by` + numeric-string fields.
+  An unparseable final draft directs the user to update `RUBRIC_MODEL`
+  when configured, or use a stronger run model and a separate participant
+  pin in the API.
   Drafting is serialized process-wide (`RUBRIC_GEN_CONCURRENCY`, default
   1) so parallel submits can't thrash a single-model provider; a run
   parked on the semaphore stays `submitted` (pre-queue) and emits a
@@ -182,10 +193,10 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   since PR28, a `sandbox_max_tokens` per-cell claim metered against only
   that sandbox's own usage; emits `llm_request`/`llm_response`/`error`
   events carrying the resolved upstream provider — every metered call is
-  terminally accounted, so a client disconnect mid-stream or while the
-  upstream request is in flight still lands `llm_response` (partial /
-  `usage_estimated`) plus `error` `stage="client_disconnected"` under a
-  shielded cancel scope; upstream calls bound by
+  terminally accounted. Disconnecting from a buffered chat completion
+  cancels the in-flight upstream request and emits an
+  `error` with `stage="client_disconnected"`; a mid-stream disconnect
+  also records partial or estimated usage. Upstream calls are bound by
   `UPSTREAM_TIMEOUT_SECONDS` (default 300). `/internal/events`
   (harness-event proxy, cred or ingest-token auth) + `/internal/done`
   (done_signal) for sandbox egress.
@@ -249,13 +260,15 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   `heg-sandbox` (`--internal`, egress locked — proven: external DNS fails);
   gateway attached with alias `gateway` → `http://gateway:8080` is the only
   egress; `./skillpacks` bind-mounted ro at `/opt/skillpacks`; `done` CLI on
-  PATH → `POST /internal/done`; workspace bind-mount; snapshot →
+  PATH → `POST /internal/done`; workspace bind-mount owned by the image user
+  when staged by the root Compose API; snapshot →
   `data/artifacts/<run>/<sandbox>/{workspace/,transcript.log,meta.json}`.
 - **Where:** `sandbox/` (`runtime.py`, `spec.py`, `images/miniloop.Dockerfile`,
   `images/done`, `images/testapp/`), `data/artifacts/`, `data/sandboxes/`
 - **Verify:**
-  - Integration: `tests/integration/test_sandbox.py` (`@pytest.mark.docker`,
-    6 pass 1 skip) — incl. egress-lockdown proof
+  - Workspace ownership from Compose: `tests/unit/sandbox/test_runtime.py`
+  - Integration: `tests/integration/test_sandbox.py` (`@pytest.mark.docker`)
+    — egress lockdown and non-root edits to a Compose-mounted seed
   - M2 e2e proven: real miniloop sandbox completed task + artifact
 - **Depends on:** F0; integrates with F3, F5
 
@@ -266,10 +279,15 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   model `qwen3:8b` via Ollama; JSONL harness events on stdout + HTTP ingest;
   `MINILOOP_RESULT` terminator line; skill packs vendored under `skillpacks/`
   (51 SKILL.md: superpowers 14, mattpocock-skills 28, spec-kit 9 generated);
-  progressive-disclosure catalog in system prompt. Tool-less assistant
-  replies get `MINILOOP_NUDGE_RETRIES` corrective nudges (default 2,
+  progressive-disclosure catalog in system prompt. When there are no
+  structured calls, a standalone JSON call to a declared tool can be
+  dispatched as a structured reply. The fallback accepts bare JSON,
+  `<tool_call>` wrappers, or standalone Markdown JSON fences and checks
+  required arguments, supported property types, and enum values.
+  Other tool-less assistant replies get `MINILOOP_NUDGE_RETRIES` corrective nudges (default 2,
   `stage="agent_nudge"` checkpoints) before counting toward the text-only
-  `stuck_loop` streak. Per model-call timeout
+  `stuck_loop` streak; rejected content calls get targeted argument
+  feedback in these nudges. Per model-call timeout
   `MINILOOP_LLM_TIMEOUT_SECONDS` (default 960 — must exceed the gateway's
   worst-case call hold, (1 + `UPSTREAM_RETRY_ATTEMPTS`) ×
   `UPSTREAM_TIMEOUT_SECONDS` + retry backoff, so calls aren't abandoned
@@ -277,7 +295,7 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
 - **Where:** `adapters/miniloop/` (`agent.py`, `tools.py`, `events.py`,
   `skills.py`, `prompts.py`, `adapter.py`, `__main__.py`), `skillpacks/`
 - **Verify:**
-  - Unit: `tests/unit/adapters/miniloop/` (64 tests — loop, tools, events,
+  - Unit: `tests/unit/adapters/miniloop/` (loop, tools, events,
     skills, adapter)
   - Live: `python -m adapters.miniloop` vs host Ollama → agent_done ✓
   - M2 e2e proven: in-sandbox run, 51 skills discovered, done_signal emitted
@@ -334,7 +352,8 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   per-sandbox cred); writes score + rationale per rubric dimension
   (functional requirements, acceptance criteria, code quality, cyclomatic
   complexity); `scores.json` parsed into `Score` rows with salvage-mode
-  parsing (incl. flat `{dimension: score}` normalization); `EVAL_TRANSCRIPT.log`
+  parsing (incl. flat `{dimension: score}` normalization); both judge paths
+  drop dimension rows outside the frozen rubric. `EVAL_TRANSCRIPT.log` is
   written for evidence. Bounded retry: a judge run that produces zero Score
   rows is re-spawned up to `EVAL_SCORE_RETRIES` times (default 1) with a fresh
   cred, emitting an `eval_retry` checkpoint — covers small-model flake modes
@@ -547,6 +566,9 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   - UI: results page → "Analytics" card → switch price model → cost updates;
     timeline page → strip shows per-sandbox stats live → click a chip →
     stream filters to that sandbox (merged) / chip assigns a split lane
+  - Playwright: `web/e2e/results-analytics.spec.ts` verifies the price picker
+    stays inside the card and updates both trial costs at 390px, the Analytics
+    matrix scrolls to the last trial column, and the trial rollup remains usable.
 - **Depends on:** F6 (events), F8 (results page)
 
 ### F10 — Multi-harness adapters ✅
@@ -934,7 +956,10 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
     lookups). `GET /api/runs/{id}/results?rubric_version=N` filters the
     matrix to one version's scores; the default view is per-sandbox
     newest-wins (asc created_at, seq, rubric_version, id → last row
-    wins). `GET
+    wins). The matrix folds historical aliases into the declared rubric
+    names and hides judge dimensions outside their source rubric
+    without discarding valid scores from earlier versions on partial
+    rescoring. Human overrides remain visible across versions. `GET
     /api/runs/{id}/rubrics`
     lists versions + score counts; `GET /api/rubrics/{id}` returns one
     version incl. content (prefills the editor).
@@ -1478,6 +1503,10 @@ configurable per cell (e.g. temperature sweeps).
   nonzero rate (the pickers render "local — $0"), so free rows can't
   silently bill. A bare (no `/`) glob never
   matches `vendor/model` ids — write `openai/*` deliberately.
+  The static fallback includes the local Ollama tags `llama3.1:8b`,
+  `qwen2.5-coder:3b`, `qwen2.5-coder:7b`, `qwen2.5vl:3b`,
+  `qwen2.5vl:7b`, `qwen3:8b`, and `smollm2:135m` as zero-cost
+  rates. Other unlisted tags still need an explicit price row.
 - **`POST /api/prices/sync`** — pulls the OpenRouter `/models` catalog
   THROUGH the gateway (`x-heg-provider: openrouter` service-cred
   override; the api never talks to providers). `pricing.*` USD-per-token
@@ -1785,8 +1814,13 @@ rigged before it starts.
   `py_test`, `output_grep` (artifact/workspace oriented) plus the
   case/output types `exact`, `contains`, `regex`, `json_schema`,
   `numeric_tol`. All artifact paths are jailed + byte-capped;
-  `py_test` runs candidate tests inside the locked `heg-exec`
-  container only (`ExecRunner` — never on the host). Statuses:
+  `py_test` runs vendored tests against the candidate inside the locked
+  `heg-exec` container (`ExecRunner` — never on the host), including
+  HTML-only workspaces. Container-local suite files stage under the
+  shared data root for the read-only Docker mount. An older exec image
+  that reports no pytest phase is an unmeasured error with a rebuild hint.
+  A test mount that cannot be staged is also unmeasured; an empty, readable
+  test target is a measured failure. Statuses:
   `pass`/`fail` are measured outcomes; `skipped` = infrastructure
   absent (no Docker/image); `error` = checker misconfig/crash.
 - **Lifecycle** (`orchestrator/lifecycle.py`): post-artifact, pre-judge
@@ -1862,6 +1896,8 @@ rigged before it starts.
     surfacing, rescore append-only); `tests/unit/evaluator/
     test_suite_signal.py`; `tests/unit/db/test_migrations.py`
     (new head + table round-trips).
+  - Docker: `tests/integration/test_exec_scoring.py` runs the vendored
+    Wordle tests against an HTML-only artifact using Compose-style mounts.
   - Web: `eslint` + `next build` clean (routes `/suites`,
     `/suites/[slug]`, `/suite-runs/[id]` prerender).
   - Manual: `/suites` → `starter-regression` → launch →
@@ -2102,10 +2138,12 @@ rigged before it starts.
 
 ### F28 — Run export + share links (PR35) ✅
 
-- **`GET /api/runs/{id}/export?fmt=json|csv`** (`api/routers/results.py`)
+- **`GET /api/runs/{id}/export?format=json|csv`** (`api/routers/results.py`)
   — the full run bundle as a download (`Content-Disposition: attachment`,
-  `heg-run-<uuid>.{json,csv}`):
-  - `fmt=json` → `RunExport` (`format: "heg-run-export"`,
+  `heg-run-<uuid>.{json,csv}`). The legacy `fmt` query still works.
+  Run detail, export, and share mint/revoke accept only canonical
+  hyphenated UUIDs (case-insensitive); other spellings return a clean 404.
+  - `format=json` → `RunExport` (`format: "heg-run-export"`,
     `format_version: 1`): `spec` (`RunSpecOut` — task, models, trials,
     verbatim config, preset/suite provenance, lifecycle stamps), `rubrics`
     (EVERY version incl. content — score provenance needs it), `results`
@@ -2117,7 +2155,7 @@ rigged before it starts.
     the small `usage` token dict verbatim; message bodies/tool args/diffs
     dropped — a summary index, not a transcript. Bounded at 50k rows with
     `events_total`/`events_truncated` reporting the true stream length.
-  - `fmt=csv` → the flattened sheet: **one row per sandbox × score
+  - `format=csv` → the flattened sheet: **one row per sandbox × score
     dimension** (`dimension`/`score`/`rationale`), the judge `overall`
     emitted as a last dimension row per sandbox, and one empty-dimension
     row per unscored sandbox so the sheet covers the whole matrix.
@@ -2161,10 +2199,11 @@ rigged before it starts.
   `web/components/ExportButtons.tsx`, `web/app/share/[token]/`,
   `web/app/runs/[id]/{results,analysis}/`.
 - **Verify:**
-  - Unit: `tests/unit/api/test_export.py` (14 tests — JSON round-trip
+  - Unit: `tests/unit/api/test_export.py` (JSON round-trip
     through `RunExport.model_validate`, events-lite projection, CSV
     shape/BOM/empty-run header + legacy `harness` config key, 404/422,
     share mint/idempotent/revoke/unknown-token 404 + fs-ref scrub,
+    `test_run_export_and_share_recompute_stale_same_model_flag`,
     events_total bounds); migration tests cover the new head + unique index +
     downgrade.
   - Web: `api.test.ts` `runExportUrl` describe; eslint + `next build`
