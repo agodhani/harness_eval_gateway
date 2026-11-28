@@ -70,7 +70,10 @@ def scored_run(session_factory: sessionmaker[Session]) -> dict:
             run_id=run.id,
             version=1,
             status="approved",
-            content={"dimensions": [{"name": "functional_requirements"}]},
+            content={"dimensions": [
+                {"name": "functional_requirements"},
+                {"name": "code_quality"},
+            ]},
         )
         s.add(rubric)
         s.flush()
@@ -163,7 +166,8 @@ def test_export_json_roundtrip(client, scored_run) -> None:
     # rubric versions incl. content
     assert len(bundle.rubrics) == 1
     assert bundle.rubrics[0].content["dimensions"] == [
-        {"name": "functional_requirements"}
+        {"name": "functional_requirements"},
+        {"name": "code_quality"},
     ]
     # score matrix — same shape the results page reads
     assert len(bundle.results.sandboxes) == 2
@@ -182,6 +186,36 @@ def test_export_json_roundtrip(client, scored_run) -> None:
     assert bundle.events_total == 2
     assert bundle.events_truncated is False
     assert len(bundle.events) == 2
+
+
+def test_run_export_and_share_recompute_stale_same_model_flag(
+    client, scored_run, session_factory
+) -> None:
+    run_id = scored_run["run_id"]
+    path = f"/api/runs/{run_id}"
+    with session_factory() as s:
+        run = s.get(Run, run_id)
+        run.config = {
+            **run.config,
+            "harness_configs": [{"adapter": "miniloop", "model": "other-model"}],
+        }
+        assert run.config["same_model_eval"] is True
+        s.commit()
+
+    detail = client.get(path).json()
+    results = client.get(f"{path}/results").json()
+    bundle = client.get(f"{path}/export").json()
+    token = client.post(f"{path}/share").json()["token"]
+    shared = client.get(f"/api/share/{token}").json()
+
+    for spec in (detail, bundle["spec"], shared["run"]):
+        assert spec["same_model_eval"] is False
+        assert spec["config"]["same_model_eval"] is False
+        assert spec["config"]["harness_configs"][0]["model"] == "other-model"
+    for matrix in (results, bundle["results"], shared["results"]):
+        assert matrix["same_model_eval"] is False
+    with session_factory() as s:
+        assert s.get(Run, run_id).config["same_model_eval"] is True
 
 
 def test_export_json_events_lite_projection(client, scored_run) -> None:
