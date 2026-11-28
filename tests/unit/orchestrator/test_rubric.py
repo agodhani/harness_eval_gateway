@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 
 import httpx
@@ -94,6 +95,11 @@ def test_parse_prose_wrapped() -> None:
 def test_parse_no_json_raises() -> None:
     with pytest.raises(RubricParseError):
         parse_rubric_json("sorry, I cannot help with that")
+
+
+def test_parse_malformed_json_raises_rubric_parse_error() -> None:
+    with pytest.raises(RubricParseError, match="invalid rubric JSON: Expecting property name"):
+        parse_rubric_json("draft: {malformed}")
 
 
 def test_parse_invalid_schema_raises_validation_error() -> None:
@@ -288,7 +294,8 @@ async def test_draft_rubric_success(session_factory) -> None:
         return _chat_response(json.dumps(_valid_rubric_payload()))
 
     client = _mock_client(handler)
-    await rubric_mod.draft_rubric(run.id, session_factory=session_factory, settings=SETTINGS, client=client)
+    settings = SimpleNamespace(**vars(SETTINGS), UPSTREAM_PROVIDER="openrouter")
+    await rubric_mod.draft_rubric(run.id, session_factory=session_factory, settings=settings, client=client)
 
     assert seen["url"] == "http://gateway.test:8080/v1/chat/completions"
     assert seen["auth"].startswith("Bearer heg.")
@@ -317,6 +324,108 @@ async def test_draft_rubric_success(session_factory) -> None:
             for e in s.execute(select(Event).where(Event.run_id == run.id)).scalars()
         ]
         assert "checkpoint" in types
+
+
+async def test_ollama_rubric_retries_truncated_stream_and_joins_content(
+    session_factory, monkeypatch
+) -> None:
+    run = make_run(session_factory, status="submitted", task_prompt="extract apples")
+    monkeypatch.setattr(rubric_mod, "_RETRY_BACKOFF_SECONDS", 0)
+    attempts = 0
+    payload = json.dumps(_valid_rubric_payload())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        assert json.loads(request.content)["stream"] is True
+        assert request.headers.get("cache-control") == ("no-store" if attempts > 1 else None)
+        frames = [
+            {"choices": [{"delta": {"role": "assistant"}}]},
+            {"choices": [{"delta": {"content": payload[:20]}}]},
+            {"choices": [{"delta": {"content": payload[20:]}}]},
+            {"choices": [], "usage": {"completion_tokens": 100}},
+        ]
+        text = "".join(f"data: {json.dumps(frame)}\n\n" for frame in frames)
+        if attempts > 1:
+            text += "data: [DONE]\n\n"
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=text)
+
+    async with _mock_client(handler) as client:
+        await rubric_mod.draft_rubric(
+            run.id, session_factory=session_factory, settings=SETTINGS, client=client,
+        )
+    assert attempts == 2
+    with session_factory() as s:
+        assert s.get(Run, run.id).status == "rubric_review"
+        stored = s.scalar(select(Rubric).where(Rubric.run_id == run.id))
+        assert stored.content["summary"] == "Test rubric"
+
+
+@pytest.mark.parametrize("read_error", [False, True])
+async def test_ollama_rubric_drains_after_done_without_retry(session_factory, read_error) -> None:
+    run = make_run(session_factory, status="submitted", task_prompt="extract apples")
+    attempts = 0
+    drained = False
+    frame = {"choices": [{"delta": {"content": json.dumps(_valid_rubric_payload())}}]}
+
+    class RubricStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal drained
+            yield f"data: {json.dumps(frame)}\n\ndata: [DONE]\n\n".encode()
+            yield b"data: ignored after DONE\n\n"
+            drained = True
+            if read_error:
+                raise httpx.ReadError("connection lost after DONE")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=RubricStream()
+        )
+
+    async with _mock_client(handler) as client:
+        await rubric_mod.draft_rubric(
+            run.id, session_factory=session_factory, settings=SETTINGS, client=client,
+        )
+
+    assert attempts == 1
+    assert drained
+    with session_factory() as s:
+        assert s.get(Run, run.id).status == "rubric_review"
+
+
+async def test_rubric_stream_that_never_closes_releases_the_draft_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rubric_mod, "_POST_DONE_DRAIN_SECONDS", 0.01)
+    closed = False
+
+    class OpenStream(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b'data: {"choices":[{"delta":{"content":"rubric"}}]}\n\ndata: [DONE]\n\n'
+            while True:
+                await asyncio.sleep(0)
+                yield b": keepalive\n\n"
+
+        async def aclose(self) -> None:
+            nonlocal closed
+            closed = True
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=OpenStream()
+        )
+
+    async with _mock_client(handler) as client:
+        content = await asyncio.wait_for(
+            rubric_mod._request_rubric_content(
+                client, "http://gateway.test/v1/chat/completions", {"stream": True}, {}
+            ),
+            timeout=1,
+        )
+    assert content == "rubric"
+    assert closed
 
 
 async def test_draft_rubric_uses_rubric_model_override(session_factory) -> None:
@@ -521,16 +630,59 @@ async def test_draft_rubric_failure_saves_capped_gateway_body(
         assert len(message) < 600
 
 
-async def test_draft_rubric_double_failure_marks_failed(session_factory) -> None:
+@pytest.mark.parametrize(
+    ("output", "decoder_detail"),
+    [
+        ("still not json", None),
+        (
+            "draft: {malformed}",
+            "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+        ),
+        ('{"summary":', "Expecting value: line 1 column 12 (char 11)"),
+    ],
+)
+async def test_draft_rubric_double_failure_marks_failed(
+    session_factory, output: str, decoder_detail: str | None
+) -> None:
     run = make_run(session_factory, status="submitted")
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return _chat_response("still not json")
+        return _chat_response(output)
 
     client = _mock_client(handler)
     await rubric_mod.draft_rubric(run.id, session_factory=session_factory, settings=SETTINGS, client=client)
     with session_factory() as s:
         assert s.get(Run, run.id).status == "failed"
+        error = s.execute(
+            select(Event).where(Event.run_id == run.id, Event.type == "error")
+        ).scalar_one()
+        assert error.payload["stage"] == "rubric_generation"
+        assert "Rubric draft was invalid" in error.payload["message"]
+        assert "pin the participant model" in error.payload["message"]
+        if decoder_detail is not None:
+            assert decoder_detail in error.payload["message"]
+
+
+async def test_invalid_draft_recommends_changing_configured_rubric_model(session_factory) -> None:
+    run = make_run(session_factory, status="submitted")
+    settings = SimpleNamespace(**{**vars(SETTINGS), "RUBRIC_MODEL": "cheap-model"})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["model"] == settings.RUBRIC_MODEL
+        return _chat_response("still not json")
+
+    async with _mock_client(handler) as client:
+        await rubric_mod.draft_rubric(
+            run.id, session_factory=session_factory, settings=settings, client=client
+        )
+    with session_factory() as s:
+        assert s.get(Run, run.id).status == "failed"
+        error = s.execute(
+            select(Event).where(Event.run_id == run.id, Event.type == "error")
+        ).scalar_one()
+        assert error.payload["message"] == (
+            "Rubric draft was invalid. Set RUBRIC_MODEL to a stronger model."
+        )
 
 
 async def test_draft_rubric_missing_run_is_noop(session_factory) -> None:
