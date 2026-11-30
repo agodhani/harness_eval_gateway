@@ -173,6 +173,8 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
     `tests/unit/api/test_runs.py` (`test_approve_queues_behind_active_run`,
     `test_delete_queued_run_releases_slot`, `test_delete_inflight_run_409`,
     `test_delete_done_run_hard_deletes`)
+  - `test_rubric.py` checks that a queued draft starts after the preceding
+    draft's post-`[DONE]` drain times out.
   - Manual: submit → edit/approve rubric → sandboxes spawn → terminal states
     recorded correctly; approve a second run mid-flight → `queued` badge →
     promotes when the first finishes

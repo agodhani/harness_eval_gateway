@@ -769,6 +769,61 @@ async def test_draft_rubric_generations_serialize(session_factory, monkeypatch) 
     assert not rubric_mod._rubric_gen_semaphore().locked()
 
 
+async def test_queued_rubric_draft_starts_after_stream_drain_timeout(
+    session_factory, monkeypatch
+) -> None:
+    monkeypatch.setenv("RUBRIC_GEN_CONCURRENCY", "1")
+    monkeypatch.setattr(rubric_mod, "_POST_DONE_DRAIN_SECONDS", 0.01)
+    run_a = make_run(session_factory, status="submitted", model_name="model-a")
+    run_b = make_run(session_factory, status="submitted", model_name="model-b")
+    reading = asyncio.Event()
+    send_done = asyncio.Event()
+    closed = asyncio.Event()
+    calls = []
+    frame = {"choices": [{"delta": {"content": json.dumps(_valid_rubric_payload())}}]}
+    data = f"data: {json.dumps(frame)}\n\n".encode()
+    done = b"data: [DONE]\n\n"
+    headers = {"content-type": "text/event-stream"}
+
+    class StalledStream(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield data
+            reading.set()
+            await send_done.wait()
+            yield done
+            await asyncio.Event().wait()
+
+        async def aclose(self) -> None:
+            closed.set()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["stream"] is True
+        calls.append(body["model"])
+        if body["model"] == run_a.model_name:
+            return httpx.Response(200, headers=headers, stream=StalledStream())
+        assert closed.is_set()
+        return httpx.Response(200, headers=headers, content=data + done)
+
+    async with _mock_client(handler) as client, asyncio.timeout(5), asyncio.TaskGroup() as drafts:
+        drafts.create_task(rubric_mod.draft_rubric(
+            run_a.id, session_factory=session_factory, settings=SETTINGS, client=client,
+        ))
+        await reading.wait()
+        drafts.create_task(rubric_mod.draft_rubric(
+            run_b.id, session_factory=session_factory, settings=SETTINGS, client=client,
+        ))
+        await asyncio.sleep(0)
+        assert "rubric_queued" in _stages(session_factory, run_b.id)
+        assert calls == [run_a.model_name]
+        send_done.set()
+
+    assert calls == [run_a.model_name, run_b.model_name]
+    with session_factory() as s:
+        assert s.get(Run, run_a.id).status == "rubric_review"
+        assert s.get(Run, run_b.id).status == "rubric_review"
+
+
 async def test_draft_rubric_semaphore_released_on_success(
     session_factory, monkeypatch
 ) -> None:
