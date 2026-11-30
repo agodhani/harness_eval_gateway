@@ -773,6 +773,8 @@ async def test_queued_rubric_draft_starts_after_stream_drain_timeout(
     session_factory, monkeypatch
 ) -> None:
     monkeypatch.setenv("RUBRIC_GEN_CONCURRENCY", "1")
+    monkeypatch.setattr(rubric_mod, "_gen_sem", None)
+    monkeypatch.setattr(rubric_mod, "_gen_sem_permits", None)
     monkeypatch.setattr(rubric_mod, "_POST_DONE_DRAIN_SECONDS", 0.01)
     run_a = make_run(session_factory, status="submitted", model_name="model-a")
     run_b = make_run(session_factory, status="submitted", model_name="model-b")
