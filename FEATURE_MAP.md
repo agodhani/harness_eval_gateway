@@ -70,6 +70,11 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   - `web/e2e/smoke.spec.ts` checks that the landing Quickstart uses the
     Compose API, builds its sandbox images, and puts the required Linux
     bridge setup before pulling the model.
+  - Compose waits for the gateway listener before booting the API, so startup
+    recovery can dispatch pending rubric drafts. The smoke tests verify the
+    configured probe requests port 8080 at `/health`; with Docker, they also
+    check that the first API request reaches a delayed gateway.
+  - `DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5433/harness_eval alembic upgrade head` → all tables present
   - `uv run pytest` + `uv run ruff check .` green
   - `cd web && npm run lint && npm run build` green
   - `cd web && E2E_PORT=3100 npm run test:e2e` → smoke passes (3100 avoids
