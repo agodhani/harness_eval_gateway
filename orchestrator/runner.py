@@ -90,12 +90,6 @@ def get_runtime() -> SandboxRuntime:
     return _runtime
 
 
-def reset_runtime() -> None:
-    """Test hook: drop the cached runtime."""
-    global _runtime
-    _runtime = None
-
-
 # ---------------------------------------------------------------------------
 # task registry
 # ---------------------------------------------------------------------------

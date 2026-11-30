@@ -260,7 +260,7 @@ const r1 = (v: number) => Math.round(v * 10) / 10;
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
 /** Axis value → display string (usd on cost, duration on clock). */
-export function formatAxisX(p: ScatterPoint, axis: ScatterXAxis): string {
+function formatAxisX(p: ScatterPoint, axis: ScatterXAxis): string {
   if (p.x == null) return "—";
   return axis === "cost"
     ? formatUsd(p.x)

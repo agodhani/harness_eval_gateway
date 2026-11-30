@@ -51,7 +51,7 @@ function kvPairs(payload: Record<string, unknown>, keys: string[]): string {
     .join(" · ");
 }
 
-export function summarizeEvent(ev: EventOut): ReactNode {
+function summarizeEvent(ev: EventOut): ReactNode {
   const p = ev.payload ?? {};
   switch (ev.type) {
     case "llm_request": {
