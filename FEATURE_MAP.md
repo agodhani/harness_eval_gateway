@@ -128,6 +128,8 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   (`RUBRIC_GEN_RETRIES`, default 2) cover transient upstream errors +
   validation failures (error fed back into the prompt), and lenient
   normalization coerces scalar `generated_by` + numeric-string fields.
+  Streamed draft retries bypass the gateway replay cache so an incomplete
+  cached stream cannot exhaust the retry budget.
   An unparseable final draft directs the user to update `RUBRIC_MODEL`
   when configured, or use a stronger run model and a separate participant
   pin in the API.
@@ -137,7 +139,9 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   `rubric_queued` checkpoint. The draft call's per-attempt HTTP timeout
   (`RUBRIC_GEN_TIMEOUT_SECONDS`, default 960) out-waits the gateway's
   worst-case upstream hold (~915s) so a congested draft can't abandon a
-  call its retry would then overlap.
+  call its retry would then overlap. Ollama drafts stream through the
+  gateway so generated chunks keep the upstream read timeout from
+  expiring during slow generation; incomplete streams retry.
 - **Per-cell budgets (PR28):** the monitor enforces the run spec's
   optional `sandbox_token_budget` (sandbox's own metered total) and
   `max_cost_usd` (its estimated spend at the layered price table —
@@ -169,6 +173,8 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
     `tests/unit/api/test_runs.py` (`test_approve_queues_behind_active_run`,
     `test_delete_queued_run_releases_slot`, `test_delete_inflight_run_409`,
     `test_delete_done_run_hard_deletes`)
+  - `test_rubric.py` checks that a queued draft starts after the preceding
+    draft's post-`[DONE]` drain times out.
   - Manual: submit → edit/approve rubric → sandboxes spawn → terminal states
     recorded correctly; approve a second run mid-flight → `queued` badge →
     promotes when the first finishes
