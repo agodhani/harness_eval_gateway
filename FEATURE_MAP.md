@@ -447,6 +447,8 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   `api/routers/results.py` (`SandboxResult.analysis` + `.exec` +
   `.generated_tests`), `api/schemas.py` (AnalysisReport re-export)
 - **Verify:**
+  - `tests/unit/evaluator/test_evaluate.py` verifies that a streamed direct
+    fallback persists only rubric dimensions and the overall score.
   - Unit: `tests/unit/evaluator/` (`test_evaluate.py`, `test_scores.py`,
     `test_prompts.py`) — mocked runtime; staging, timeout salvage, malformed
     scores covered; `tests/unit/evaluator/test_judge_direct.py` — fake
