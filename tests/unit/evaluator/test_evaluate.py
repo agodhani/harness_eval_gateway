@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 
+import httpx
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -733,6 +734,39 @@ async def test_evaluate_persists_only_rubric_dimensions(
 # ---------------------------------------------------------------------------
 # direct-judge fallback (evaluator/judge_direct.py wiring)
 # ---------------------------------------------------------------------------
+
+
+async def test_streamed_direct_fallback_persists_only_rubric_dimensions(
+    seeded, session_factory
+) -> None:
+    scores = {"scores": [*SCORES_OBJ["scores"], {"dimension": "exec", "score": 0}]}
+    frame = {"choices": [{"delta": {"content": json.dumps(scores)}}]}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["stream"] is True
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=f"data: {json.dumps(frame)}\n\ndata: [DONE]\n\n",
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await _eval(
+            seeded, session_factory, FakeRuntime(scores_obj=None),
+            direct_client=client, local_judge=True,
+        )
+
+    assert {row.dimension: row.score for row in _scores_in_db(session_factory)} == {
+        "functional_requirements": 8,
+        "code_quality": 6,
+        "overall": 7,
+    }
+    scored = next(
+        e for e in _events_in_db(session_factory)
+        if e.payload.get("phase") == "eval_scored"
+    )
+    assert scored.payload["mode"] == "direct_fallback"
+    assert "scores[2] ('exec') is not a rubric dimension — dropped" in scored.payload["warnings"]
 
 
 async def test_direct_fallback_scores_when_agent_fails(

@@ -173,6 +173,8 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
     `tests/unit/api/test_runs.py` (`test_approve_queues_behind_active_run`,
     `test_delete_queued_run_releases_slot`, `test_delete_inflight_run_409`,
     `test_delete_done_run_hard_deletes`)
+  - `test_rubric.py` checks that a queued draft starts after the preceding
+    draft's post-`[DONE]` drain times out.
   - Manual: submit → edit/approve rubric → sandboxes spawn → terminal states
     recorded correctly; approve a second run mid-flight → `queued` badge →
     promotes when the first finishes
@@ -470,6 +472,8 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   `api/routers/results.py` (`SandboxResult.analysis` + `.exec` +
   `.generated_tests`), `api/schemas.py` (AnalysisReport re-export)
 - **Verify:**
+  - `tests/unit/evaluator/test_evaluate.py` verifies that a streamed direct
+    fallback persists only rubric dimensions and the overall score.
   - Unit: `tests/unit/evaluator/` (`test_evaluate.py`, `test_scores.py`,
     `test_prompts.py`) — mocked runtime; staging, timeout salvage, malformed
     scores and missing/empty submissions covered;
