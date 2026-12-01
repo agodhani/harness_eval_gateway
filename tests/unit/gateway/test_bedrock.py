@@ -182,6 +182,29 @@ def test_disabled_and_failed_saves_never_store_or_echo_secrets(workspace, monkey
     assert api.put("/api/bedrock", json=PARAMS).status_code == 503
 
 
+def test_application_profile_uses_arn_for_discovery_and_chat(connected, monkeypatch):
+    gateway, _events = connected
+    profile_arn = "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/opaqueid"
+    control = Mock()
+    control.list_foundation_models.return_value = {"modelSummaries": []}
+    control.get_paginator.return_value.paginate.return_value = [{"inferenceProfileSummaries": [{
+        "status": "ACTIVE", "type": "APPLICATION", "inferenceProfileId": "opaqueid",
+        "inferenceProfileArn": profile_arn, "inferenceProfileName": "App profile",
+        "models": [{"modelArn": _foundation()["modelArn"]}],
+    }]}]
+    runtime = Mock()
+    runtime.converse.return_value = {
+        "output": {"message": {"content": [{"text": "ok"}]}},
+        "usage": AWS_USAGE, "stopReason": "end_turn",
+    }
+    monkeypatch.setattr(Credentials, "client",
+                        lambda _self, service, **_kwargs: control if service == "bedrock" else runtime)
+    selected = TestClient(api_app).post("/api/bedrock/test", json=PARAMS).json()[0]["id"]
+    response = gateway.post("/v1/chat/completions", headers=DEV, json={**CHAT, "model": selected})
+    assert response.status_code == 200
+    assert runtime.converse.call_args.kwargs["modelId"] == profile_arn
+
+
 @pytest.fixture
 def connected(workspace, monkeypatch):
     with workspace() as db:

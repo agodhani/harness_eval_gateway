@@ -173,7 +173,11 @@ def list_account_models(credentials: Credentials) -> list[dict[str, Any]]:
                     for profile in page.get("inferenceProfileSummaries", []):
                         if profile.get("status") != "ACTIVE":
                             continue
-                        model_id = profile["inferenceProfileId"]
+                        model_id = (
+                            profile["inferenceProfileArn"]
+                            if profile.get("type") == "APPLICATION"
+                            else profile["inferenceProfileId"]
+                        )
                         models[model_id] = {
                             "id": MODEL_PREFIX + model_id,
                             "name": profile["inferenceProfileName"],
