@@ -210,7 +210,7 @@ async def _fetch_catalog(settings: Settings, provider: str) -> Catalog | None:
         "Authorization": f"Bearer {_service_cred(settings.GATEWAY_CRED_SECRET)}",
         "x-heg-provider": provider,
     }
-    async with httpx.AsyncClient(timeout=_CATALOG_TIMEOUT) as client:
+    async with httpx.AsyncClient(timeout=15.0 if provider == "bedrock" else _CATALOG_TIMEOUT) as client:
         resp = await client.get(
             f"{settings.GATEWAY_URL.rstrip('/')}/v1/models", headers=headers
         )

@@ -1,5 +1,6 @@
 import json
 import logging
+import time
 from collections.abc import Iterator
 from unittest.mock import MagicMock, Mock
 
@@ -14,10 +15,10 @@ from api.main import app as api_app
 from api.routers.models import _service_cred
 from db.models import Base, BedrockConnection
 from db.session import make_engine, make_session_factory
-from gateway import deps, main, metering
+from gateway import bedrock_connection, deps, main, metering
 from gateway.bedrock_connection import Credentials, encryption_key, save_credentials
-from gateway.main import app as gateway_app
 from gateway.creds import mint_cred
+from gateway.main import app as gateway_app
 
 PARAMS = {
     "region": "us-east-1",
@@ -203,6 +204,26 @@ def test_application_profile_uses_arn_for_discovery_and_chat(connected, monkeypa
     response = gateway.post("/v1/chat/completions", headers=DEV, json={**CHAT, "model": selected})
     assert response.status_code == 200
     assert runtime.converse.call_args.kwargs["modelId"] == profile_arn
+
+
+def test_discovery_deadline_is_shared_between_save_and_gateway(connected, monkeypatch):
+    gateway, _events = connected
+    control = Mock()
+
+    def slow_catalog(**_):
+        time.sleep(0.1)
+        return {"modelSummaries": []}
+
+    control.list_foundation_models.side_effect = slow_catalog
+    control.get_paginator.return_value.paginate.return_value = []
+    monkeypatch.setattr(Credentials, "client", lambda *_args, **_kwargs: control)
+    monkeypatch.setattr(bedrock_connection, "_DISCOVERY_TIMEOUT_SECONDS", 0.01, raising=False)
+    headers = {
+        "Authorization": f"Bearer {_service_cred(deps.get_settings().GATEWAY_CRED_SECRET)}",
+        "x-heg-provider": "bedrock",
+    }
+    assert TestClient(api_app).put("/api/bedrock", json=PARAMS).status_code == 504
+    assert gateway.get("/v1/models", headers=headers).status_code == 504
 
 
 @pytest.fixture

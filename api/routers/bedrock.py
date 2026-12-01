@@ -2,7 +2,6 @@
 
 from typing import Annotated, Any
 
-import anyio
 from cryptography.fernet import Fernet
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
@@ -14,8 +13,8 @@ from db.models import BedrockConnection
 from gateway.bedrock_connection import (
     BedrockError,
     Credentials,
+    discover_account_models,
     encryption_key,
-    list_account_models,
     save_credentials,
 )
 
@@ -53,7 +52,7 @@ async def _validate_connection(request: Request) -> tuple[Credentials, list[dict
     except ValueError as exc:
         raise HTTPException(422, "Enter a valid AWS region and AWS credentials.") from exc
     try:
-        models = await anyio.to_thread.run_sync(list_account_models, credentials)
+        models = await discover_account_models(credentials)
     except BedrockError as exc:
         raise HTTPException(exc.status, str(exc)) from exc
     return credentials, models

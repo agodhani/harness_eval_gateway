@@ -21,11 +21,10 @@ from gateway.bedrock_connection import (
     BedrockError,
     Credentials,
     aws_error,
+    discover_account_models,
     encryption_key,
-    list_account_models,
     read_credentials,
 )
-
 
 _NOVA_V1_TEXT = re.compile(r"(?:[a-z]+\.)?amazon\.nova-(micro|lite|pro|premier)-v1:\d+")
 
@@ -336,7 +335,7 @@ class BedrockTransport(httpx.AsyncBaseTransport):
                     raise BedrockError(503, "Connect AWS Bedrock in workspace settings first.")
                 credentials = read_credentials(row, key)
             if catalog:
-                models = await anyio.to_thread.run_sync(list_account_models, credentials)
+                models = await discover_account_models(credentials)
                 return httpx.Response(200, headers=headers, json={"object": "list", "data": models})
             body = json.loads(request.content)
             args = converse_request(body)

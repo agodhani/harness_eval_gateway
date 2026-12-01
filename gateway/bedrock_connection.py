@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from typing import Any
 
+import anyio
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError, ParamValidationError
@@ -19,6 +20,7 @@ from sqlalchemy.orm import Session
 from db.models import BedrockConnection
 
 MODEL_PREFIX = "bedrock/"
+_DISCOVERY_TIMEOUT_SECONDS = 12
 
 
 def _keep_sdk_log(record: logging.LogRecord) -> bool:
@@ -189,3 +191,13 @@ def list_account_models(credentials: Credentials) -> list[dict[str, Any]]:
     except (ClientError, BotoCoreError) as exc:
         raise aws_error(exc) from exc
     return sorted(models.values(), key=lambda model: model["id"])
+
+
+async def discover_account_models(credentials: Credentials) -> list[dict[str, Any]]:
+    try:
+        with anyio.fail_after(_DISCOVERY_TIMEOUT_SECONDS):
+            return await anyio.to_thread.run_sync(
+                list_account_models, credentials, abandon_on_cancel=True
+            )
+    except TimeoutError as exc:
+        raise BedrockError(504, "Bedrock model discovery timed out. Try again.") from exc
