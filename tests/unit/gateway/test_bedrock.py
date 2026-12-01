@@ -1,8 +1,10 @@
 import json
+import logging
 from collections.abc import Iterator
 from unittest.mock import MagicMock, Mock
 
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from botocore.stub import Stubber
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
@@ -215,6 +217,18 @@ def test_buffered_chat_routes_sdk_and_meters_usage(connected, monkeypatch):
     assert events[-1][0] == "llm_response"
     assert events[-1][1]["provider"] == "bedrock"
     assert events[-1][1]["usage"] == USAGE
+
+
+def test_sdk_debug_logging_does_not_expose_credentials(workspace, monkeypatch, caplog):
+    def send(_self, request):
+        raise EndpointConnectionError(endpoint_url=request.url)
+
+    monkeypatch.setattr("botocore.httpsession.URLLib3Session.send", send)
+    with caplog.at_level(logging.DEBUG, logger="botocore"):
+        response = TestClient(api_app).post("/api/bedrock/test", json=PARAMS)
+    assert response.status_code == 502
+    for name in ("access_key_id", "secret_access_key", "session_token"):
+        assert PARAMS[name] not in caplog.text
 
 
 def test_streaming_tools_translate_and_meter(connected, monkeypatch):

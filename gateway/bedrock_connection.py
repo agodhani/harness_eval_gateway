@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -18,6 +19,14 @@ from sqlalchemy.orm import Session
 from db.models import BedrockConnection
 
 MODEL_PREFIX = "bedrock/"
+
+
+def _keep_sdk_log(record: logging.LogRecord) -> bool:
+    return record.levelno > logging.DEBUG
+
+
+for _logger in ("botocore.auth", "botocore.endpoint", "botocore.parsers"):
+    logging.getLogger(_logger).addFilter(_keep_sdk_log)
 
 
 def is_bedrock_model(model: object) -> bool:
