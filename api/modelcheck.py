@@ -33,6 +33,7 @@ import httpx
 from fastapi import HTTPException
 
 from gateway.bedrock_connection import is_bedrock_model
+from orchestrator import adapters
 
 if TYPE_CHECKING:
     from api.config import Settings
@@ -267,6 +268,25 @@ async def validate_run_models(body: RunCreate, *, settings: Settings) -> list[st
     provider's own capability report, mirroring the ollama error text the
     sandbox would die with (``<model> does not support tools``).
     """
+    participants = [body.model_name, *(body.models or [])]
+    if any(
+        _provider_for_model(settings, model) == "bedrock"
+        for model in [*participants, *(hc.model for hc in body.harness_configs if hc.model)]
+    ):
+        protocols = {manifest["name"]: manifest.get("llm_protocol") for manifest in adapters.harnesses()}
+        for i, hc in enumerate(body.harness_configs):
+            if protocols.get(hc.adapter) == "openai-chat-completions":
+                continue
+            if any(
+                _provider_for_model(settings, model) == "bedrock"
+                for model in ([hc.model] if hc.model else participants)
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"harness_configs[{i}] ({hc.adapter}) cannot use Bedrock: "
+                    "choose a Chat Completions adapter or a different model.",
+                )
+
     warnings: list[str] = []
     by_provider: dict[str, list[_ModelUse]] = {}
     for use in _spec_models(body):
