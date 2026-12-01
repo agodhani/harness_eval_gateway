@@ -2,9 +2,11 @@ import json
 import logging
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from threading import Event
 from unittest.mock import MagicMock, Mock
 
+import anyio
 import pytest
 from botocore.exceptions import EndpointConnectionError
 from botocore.stub import Stubber
@@ -229,11 +231,24 @@ def test_discovery_deadline_is_shared_between_save_and_gateway(connected, monkey
 
 def test_timed_out_discovery_does_not_start_another_page(workspace, monkeypatch):
     control = Mock()
+    page_started = Event()
     release_page = Event()
     closed = Event()
     next_page = Mock()
+    deadline: anyio.CancelScope
+
+    @contextmanager
+    def controlled_timeout(_seconds):
+        nonlocal deadline
+        with anyio.fail_after(5) as deadline:
+            yield deadline
+
+    def expire_timeout():
+        deadline.deadline = anyio.current_time()
 
     def pages():
+        page_started.set()
+        anyio.from_thread.run_sync(expire_timeout)
         assert release_page.wait(timeout=5)
         yield {"inferenceProfileSummaries": []}
         next_page()
@@ -243,10 +258,16 @@ def test_timed_out_discovery_does_not_start_another_page(workspace, monkeypatch)
     control.get_paginator.return_value.paginate.side_effect = pages
     control.close.side_effect = closed.set
     monkeypatch.setattr(Credentials, "client", lambda *_args, **_kwargs: control)
-    monkeypatch.setattr(bedrock_connection, "_DISCOVERY_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(
+        bedrock_connection,
+        "anyio",
+        Mock(wraps=anyio, fail_after=controlled_timeout),
+    )
     try:
         response = TestClient(api_app).post("/api/bedrock/test", json=PARAMS)
         assert response.status_code == 504
+        assert page_started.is_set()
+        assert not closed.is_set()
     finally:
         release_page.set()
     assert closed.wait(timeout=5)
