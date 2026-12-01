@@ -149,7 +149,7 @@ def api(session_factory, presets_dir: Path, suites_dir: Path, tmp_path: Path, mo
     monkeypatch.setattr(suites_router, "get_settings", lambda: ns)
     monkeypatch.setattr(runs_router, "get_settings", lambda: ns)
 
-    async def _no_catalog(body, settings=None):
+    async def _no_catalog(body, settings=None, active_adapters=None):
         return []
 
     monkeypatch.setattr(runs_router.modelcheck, "validate_run_models", _no_catalog)
@@ -467,6 +467,29 @@ def test_bedrock_suite_validates_only_adapters_used_by_tasks(api, monkeypatch) -
     response = api.client.post("/api/suites/pinned-suite/run", json=payload)
     assert response.status_code == 422
     assert "(codex) cannot use Bedrock" in response.json()["detail"]
+
+
+def test_bedrock_suite_error_points_to_original_config_index(api, monkeypatch) -> None:
+    suite = api.suites_dir / "pinned-suite" / "suite.yaml"
+    suite.write_text("""\
+id: pinned-suite
+version: 1
+title: Codex only
+tasks:
+  - id: codex-only
+    prompt: "codex cells only"
+    adapter: codex
+""")
+    monkeypatch.setattr(suites_router.modelcheck, "validate_run_models", validate_run_models)
+    response = api.client.post(
+        "/api/suites/pinned-suite/run",
+        json=_run_body(
+            model_name="bedrock/amazon.nova-lite-v1:0",
+            harness_configs=[{"adapter": "prompt"}, {"adapter": "codex"}],
+        ),
+    )
+    assert response.status_code == 422
+    assert "harness_configs[1] (codex) cannot use Bedrock" in response.json()["detail"]
 
 
 def test_suite_run_unknown_preset_422_and_atomic(api) -> None:

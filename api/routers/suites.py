@@ -221,10 +221,9 @@ async def run_suite(
         configs_by_task.append(configs)
         used_adapters.update(hc.adapter for hc in configs)
 
-    effective_probe = probe.model_copy(update={
-        "harness_configs": [hc for hc in probe.harness_configs if hc.adapter in used_adapters],
-    })
-    warnings = await modelcheck.validate_run_models(effective_probe, settings=get_settings())
+    warnings = await modelcheck.validate_run_models(
+        probe, settings=get_settings(), active_adapters=used_adapters
+    )
 
     suite_run = SuiteRun(suite_slug=suite.slug, suite_version=suite.version)
     session.add(suite_run)
