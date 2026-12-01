@@ -267,6 +267,23 @@ def test_model_output_caps(connected, monkeypatch, model_id):
     assert aws.converse.call_args.kwargs["inferenceConfig"]["maxTokens"] == expected
 
 
+def test_unsupported_bedrock_knobs_emit_warning(connected, monkeypatch):
+    gateway, events = connected
+    aws = Mock()
+    aws.converse.return_value = {
+        "output": {"message": {"content": [{"text": "ok"}]}},
+        "usage": AWS_USAGE, "stopReason": "end_turn",
+    }
+    monkeypatch.setattr(Credentials, "client", lambda *args, **kwargs: aws)
+    for options in ({"seed": 0, "reasoning_effort": "high"}, {"reasoning_effort": "none"}):
+        response = gateway.post("/v1/chat/completions", headers=DEV, json={**CHAT, **options})
+        assert response.status_code == 200
+    warnings = [payload for kind, payload in events if kind == "checkpoint"
+                and payload.get("stage") == "unsupported_model_options"]
+    assert len(warnings) == 1
+    assert set(warnings[0]["options"]) == {"seed", "reasoning_effort"}
+
+
 def test_streaming_tools_translate_and_meter(connected, monkeypatch):
     gateway, emitted = connected
     events = MagicMock()

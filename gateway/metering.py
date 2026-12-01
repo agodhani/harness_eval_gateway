@@ -626,6 +626,24 @@ async def emit_llm_request(
         event_type="llm_request",
         payload=payload,
     )
+    if payload["provider"] == "bedrock":
+        unsupported = []
+        if body.get("seed") is not None:
+            unsupported.append("seed")
+        if body.get("reasoning_effort") not in (None, "none"):
+            unsupported.append("reasoning_effort")
+        if unsupported:
+            await emit_event(
+                claims,
+                source="gateway",
+                event_type="checkpoint",
+                payload={
+                    "stage": "unsupported_model_options",
+                    "provider": "bedrock",
+                    "options": unsupported,
+                    "message": "Bedrock Converse did not apply these model options.",
+                },
+            )
 
 
 def _tokens_per_sec(usage: dict[str, int | None], latency_ms: int) -> float | None:
