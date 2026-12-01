@@ -48,6 +48,7 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
 
 AWS Bedrock: [workspace setup and usage](docs/bedrock.md) · `gateway/{bedrock,bedrock_connection}.py` · `api/routers/bedrock.py` · `web/app/bedrock/` · `tests/unit/gateway/test_bedrock.py`.
 Suite launcher: compatible Bedrock model suggestions in `web/app/suites/[slug]/SuiteDetailClient.tsx`, covered by `web/e2e/bedrock.spec.ts`.
+Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validates_only_adapters_used_by_tasks` · `tests/unit/api/test_suites.py::test_bedrock_suite_error_points_to_original_config_index`.
 
 ## Feature details
 
