@@ -14,9 +14,10 @@ from api.main import app as api_app
 from api.routers.models import _service_cred
 from db.models import Base, BedrockConnection
 from db.session import make_engine, make_session_factory
-from gateway import deps, metering
+from gateway import deps, main, metering
 from gateway.bedrock_connection import Credentials, encryption_key, save_credentials
 from gateway.main import app as gateway_app
+from gateway.creds import mint_cred
 
 PARAMS = {
     "region": "us-east-1",
@@ -229,6 +230,41 @@ def test_sdk_debug_logging_does_not_expose_credentials(workspace, monkeypatch, c
     assert response.status_code == 502
     for name in ("access_key_id", "secret_access_key", "session_token"):
         assert PARAMS[name] not in caplog.text
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_bedrock_budgets_the_same_cap_it_sends(connected, monkeypatch, stream):
+    gateway, _events = connected
+    aws = Mock()
+    aws.converse.side_effect = AssertionError("must not invoke AWS over budget")
+    aws.converse_stream.side_effect = AssertionError("must not invoke AWS over budget")
+    monkeypatch.setattr(Credentials, "client", lambda *args, **kwargs: aws)
+    monkeypatch.setattr(main, "_tokens_used", lambda _: 0)
+    token = mint_cred(run_id="de000000-0000-4000-8000-000000000001",
+                      sandbox_id=None, secret=deps.get_settings().GATEWAY_CRED_SECRET,
+                      max_tokens=10)
+    response = gateway.post(
+        "/v1/chat/completions", headers={"Authorization": f"Bearer {token}"},
+        json={**CHAT, "stream": stream, "max_tokens": 1, "max_completion_tokens": 11},
+    )
+    assert response.status_code == 429
+    assert not aws.mock_calls
+
+
+@pytest.mark.parametrize("model_id", [MODEL, "us." + MODEL, "anthropic.claude-test-v1:0"])
+def test_model_output_caps(connected, monkeypatch, model_id):
+    gateway, _events = connected
+    aws = Mock()
+    aws.converse.return_value = {
+        "output": {"message": {"content": [{"text": "ok"}]}},
+        "usage": AWS_USAGE, "stopReason": "end_turn",
+    }
+    monkeypatch.setattr(Credentials, "client", lambda *args, **kwargs: aws)
+    response = gateway.post("/v1/chat/completions", headers=DEV,
+                            json={**CHAT, "model": f"bedrock/{model_id}", "max_tokens": 8192})
+    assert response.status_code == 200
+    expected = 8192 if model_id.startswith("anthropic.") else 5000
+    assert aws.converse.call_args.kwargs["inferenceConfig"]["maxTokens"] == expected
 
 
 def test_streaming_tools_translate_and_meter(connected, monkeypatch):

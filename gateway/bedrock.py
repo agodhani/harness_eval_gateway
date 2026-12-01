@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -24,6 +25,23 @@ from gateway.bedrock_connection import (
     list_account_models,
     read_credentials,
 )
+
+
+_NOVA_V1_TEXT = re.compile(r"(?:[a-z]+\.)?amazon\.nova-(micro|lite|pro|premier)-v1:\d+")
+
+
+def bedrock_max_tokens(body: dict[str, Any]) -> int | None:
+    requested = body.get("max_completion_tokens")
+    if requested is None:
+        requested = body.get("max_tokens")
+    if requested is None:
+        return None
+    if type(requested) is not int or requested < 1:
+        raise BedrockError(400, "Bedrock requires a positive integer output token limit.")
+    model = body.get("model")
+    if isinstance(model, str) and _NOVA_V1_TEXT.fullmatch(model.removeprefix(MODEL_PREFIX)):
+        return min(requested, 5000)
+    return requested
 
 
 def _text_blocks(content: Any) -> list[dict[str, str]]:
@@ -100,14 +118,14 @@ def _converse_request(model: str, body: dict[str, Any]) -> dict[str, Any]:
     inference = {
         target: body[source]
         for source, target in (
-            ("max_tokens", "maxTokens"),
-            ("max_completion_tokens", "maxTokens"),
             ("temperature", "temperature"),
             ("top_p", "topP"),
             ("stop", "stopSequences"),
         )
         if body.get(source) is not None
     }
+    if (max_tokens := bedrock_max_tokens(body)) is not None:
+        inference["maxTokens"] = max_tokens
     if isinstance(inference.get("stopSequences"), str):
         inference["stopSequences"] = [inference["stopSequences"]]
     elif inference.get("stopSequences") == []:
