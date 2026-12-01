@@ -2,6 +2,7 @@ import json
 import logging
 import time
 from collections.abc import Iterator
+from threading import Event
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -224,6 +225,32 @@ def test_discovery_deadline_is_shared_between_save_and_gateway(connected, monkey
     }
     assert TestClient(api_app).put("/api/bedrock", json=PARAMS).status_code == 504
     assert gateway.get("/v1/models", headers=headers).status_code == 504
+
+
+def test_timed_out_discovery_does_not_start_another_page(workspace, monkeypatch):
+    control = Mock()
+    release_page = Event()
+    closed = Event()
+    next_page = Mock()
+
+    def pages():
+        assert release_page.wait(timeout=5)
+        yield {"inferenceProfileSummaries": []}
+        next_page()
+        yield {"inferenceProfileSummaries": []}
+
+    control.list_foundation_models.return_value = {"modelSummaries": []}
+    control.get_paginator.return_value.paginate.side_effect = pages
+    control.close.side_effect = closed.set
+    monkeypatch.setattr(Credentials, "client", lambda *_args, **_kwargs: control)
+    monkeypatch.setattr(bedrock_connection, "_DISCOVERY_TIMEOUT_SECONDS", 0.1)
+    try:
+        response = TestClient(api_app).post("/api/bedrock/test", json=PARAMS)
+        assert response.status_code == 504
+    finally:
+        release_page.set()
+    assert closed.wait(timeout=5)
+    next_page.assert_not_called()
 
 
 @pytest.fixture

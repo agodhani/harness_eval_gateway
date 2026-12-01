@@ -7,6 +7,7 @@ import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from threading import Event
 from typing import Any
 
 import anyio
@@ -144,9 +145,18 @@ def _model_availability(client: Any, model_id: str) -> bool | None:
     )
 
 
-def list_account_models(credentials: Credentials) -> list[dict[str, Any]]:
+def list_account_models(credentials: Credentials, cancelled: Event) -> list[dict[str, Any]]:
+    def check_cancelled() -> None:
+        if cancelled.is_set():
+            raise BedrockError(504, "Bedrock model discovery timed out. Try again.")
+
+    def availability_for(client: Any, model_id: str) -> bool | None:
+        check_cancelled()
+        return _model_availability(client, model_id)
+
     try:
         with closing(credentials.client("bedrock")) as client:
+            check_cancelled()
             summaries = client.list_foundation_models(byOutputModality="TEXT")["modelSummaries"]
             models = {
                 item["modelId"]: {
@@ -159,19 +169,24 @@ def list_account_models(credentials: Credentials) -> list[dict[str, Any]]:
             }
             if models:
                 first, *remaining = models
-                availability = _model_availability(client, first)
+                availability = availability_for(client, first)
                 if availability is not None:
                     if not availability:
                         del models[first]
                     with ThreadPoolExecutor(max_workers=8) as pool:
                         checks = pool.map(
-                            lambda model_id: _model_availability(client, model_id), remaining
+                            lambda model_id: availability_for(client, model_id), remaining
                         )
                         for model_id, available in zip(remaining, checks):
                             if available is False:
                                 del models[model_id]
             try:
-                for page in client.get_paginator("list_inference_profiles").paginate():
+                pages = iter(client.get_paginator("list_inference_profiles").paginate())
+                while True:
+                    check_cancelled()
+                    page = next(pages, None)
+                    if page is None:
+                        break
                     for profile in page.get("inferenceProfileSummaries", []):
                         if profile.get("status") != "ACTIVE":
                             continue
@@ -194,10 +209,13 @@ def list_account_models(credentials: Credentials) -> list[dict[str, Any]]:
 
 
 async def discover_account_models(credentials: Credentials) -> list[dict[str, Any]]:
+    cancelled = Event()
     try:
         with anyio.fail_after(_DISCOVERY_TIMEOUT_SECONDS):
             return await anyio.to_thread.run_sync(
-                list_account_models, credentials, abandon_on_cancel=True
+                list_account_models, credentials, cancelled, abandon_on_cancel=True
             )
     except TimeoutError as exc:
         raise BedrockError(504, "Bedrock model discovery timed out. Try again.") from exc
+    finally:
+        cancelled.set()
