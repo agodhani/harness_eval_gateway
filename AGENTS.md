@@ -1178,8 +1178,13 @@ or tests change.
   forwarded when the resolved provider is anthropic). An `x-heg-provider`
   request header forces the provider outright on service creds
   (`sandbox_id=None`; unknown/unkeyed values 400 — silently ignored on
-  sandbox-scoped creds so agent code can't pick paid upstreams). Emitted
+  sandbox-scoped creds; the request model still follows normal routing). Emitted
   `llm_request`/`llm_response`/`error` events record the resolved provider.
+- The reserved `bedrock/` model namespace routes to Bedrock before
+  `PROVIDER_ROUTES`; no glob is needed. Bedrock supports Chat Completions
+  and model discovery. Enable it only on a trusted deployment using the same
+  `BEDROCK_ENCRYPTION_KEY` (Fernet) on the API and gateway, then connect the
+  workspace from the Bedrock page. See [Bedrock setup](docs/bedrock.md).
   `GET /api/models?provider=<name>` forwards that header on its minted
   service cred so the submit form's per-row provider picker browses each
   upstream's catalog (row provider is picker metadata only — `RunCreate`
