@@ -32,6 +32,8 @@ from typing import TYPE_CHECKING
 import httpx
 from fastapi import HTTPException
 
+from gateway.bedrock_connection import is_bedrock_model
+
 if TYPE_CHECKING:
     from api.config import Settings
     from api.schemas import RunCreate
@@ -93,6 +95,8 @@ def _provider_for_model(settings: Settings, model: str) -> str:
     """Mirror of ``gateway.config.Settings.provider_for_model`` —
     ``PROVIDER_ROUTES`` globs in declaration order, first match wins;
     local-name globs (no ``/``) never swallow a ``vendor/model`` id."""
+    if is_bedrock_model(model):
+        return "bedrock"
     lowered = model.lower()
     namespaced = "/" in lowered
     for glob, provider in _provider_routes(

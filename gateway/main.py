@@ -480,6 +480,8 @@ async def chat_completions(
     provider: Annotated[ProviderName, Depends(get_provider)],
     cache: Annotated[ResponseCache | None, Depends(get_response_cache)],
 ) -> Response:
+    if provider == "bedrock":
+        cache = None
     # --- streaming callers (pi and other OpenAI-compatible CLIs always set
     # stream:true and parse SSE — a forced non-streamed JSON body reads as an
     # empty stream to them): pass through with a metering tee. The shared

@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   ApiError,
+  getModels,
   getSuite,
   listHarnesses,
   runSuite,
@@ -64,6 +65,7 @@ function RunLauncher({
 }) {
   const router = useRouter();
   const [model, setModel] = useState("");
+  const [bedrockModels, setBedrockModels] = useState<string[]>([]);
   const [adapters, setAdapters] = useState<string[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [submitting, setSubmitting] = useState(false);
@@ -71,6 +73,11 @@ function RunLauncher({
 
   useEffect(() => {
     let cancelled = false;
+    getModels("bedrock")
+      .then((catalog) => {
+        if (!cancelled) setBedrockModels(catalog.models.map((model) => model.id));
+      })
+      .catch(() => { /* Bedrock is optional; freeform input still works. */ });
     void (async () => {
       await Promise.resolve();
       try {
@@ -131,9 +138,13 @@ function RunLauncher({
           type="text"
           placeholder="Participant model — e.g. qwen2.5-coder:3b"
           aria-label="Participant model"
+          list="suite-bedrock-models"
           value={model}
           onChange={(e) => setModel(e.target.value)}
         />
+        <datalist id="suite-bedrock-models">
+          {bedrockModels.map((id) => <option key={id} value={id} />)}
+        </datalist>
         <div className="chip-row" role="group" aria-label="Adapters">
           {adapters.length === 0 ? (
             <span className="faint" style={{ fontSize: "0.8rem" }}>

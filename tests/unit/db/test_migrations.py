@@ -34,8 +34,9 @@ SUITES_REV = "e4f5a6b7c8d9"
 SHARE_TOKEN_REV = "c5f9a2b8d4e7"
 # PR23 — rubric_templates + task_presets.suggested_rubric.
 RUBRIC_TEMPLATES_REV = "f6a7b8c9d0e1"
-# PR29 — scores judge provenance + pairwise_votes; current chain head.
+# PR29 — scores judge provenance + pairwise_votes.
 JUDGE_PANEL_REV = "c7a9e1b3d5f2"
+BEDROCK_REV = "9a20c7835b1e"
 
 
 @pytest.fixture()
@@ -67,7 +68,18 @@ def _columns(url: str, table: str) -> set[str]:
 
 def test_migration_chain_single_headed() -> None:
     heads = ScriptDirectory.from_config(_cfg()).get_heads()
-    assert list(heads) == [JUDGE_PANEL_REV]
+    assert list(heads) == [BEDROCK_REV]
+
+
+def test_bedrock_connection_round_trip(sqlite_url: str) -> None:
+    command.upgrade(_cfg(), "head")
+    assert _columns(sqlite_url, "bedrock_connection") == {"id", "region", "ciphertext"}
+    command.downgrade(_cfg(), JUDGE_PANEL_REV)
+    engine = create_engine(sqlite_url)
+    try:
+        assert not inspect(engine).has_table("bedrock_connection")
+    finally:
+        engine.dispose()
 
 
 def test_sandbox_name_upgrade_downgrade(sqlite_url: str) -> None:
