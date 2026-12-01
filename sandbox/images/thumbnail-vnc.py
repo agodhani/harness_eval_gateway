@@ -193,10 +193,6 @@ class _WS:
             pass
 
 
-class _DroppedError(ConnectionError):
-    """The VNC channel went away — the runner almost certainly exited."""
-
-
 class _RFB:
     """Just enough RFB (003.008, SecurityTypes None, RAW encoding) to grab
     full-screen framebuffer updates from Xvnc."""

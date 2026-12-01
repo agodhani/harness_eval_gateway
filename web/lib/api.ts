@@ -108,24 +108,6 @@ export type EventType =
   | "error"
   | (string & {});
 
-export const EVENT_TYPES: readonly string[] = [
-  "llm_request",
-  "llm_response",
-  "tool_call",
-  "tool_result",
-  "shell_command",
-  "file_op",
-  "test_execution",
-  "checkpoint",
-  "skill_invocation",
-  "done_signal",
-  "run_started",
-  "terminal_state",
-  "context_compacted",
-  "miniloop_result",
-  "error",
-];
-
 /** Vendored skill packs under ./skillpacks (dirs only — README.md excluded).
  * Fallback for the submit form until GET /api/skillpacks responds — the API
  * list additionally carries user-imported packs. */
@@ -176,7 +158,7 @@ export function listHarnesses(): Promise<HarnessManifest[]> {
 }
 
 /** Canonical rubric dimensions the evaluator scores against. */
-export const CANONICAL_DIMENSIONS: readonly string[] = [
+const CANONICAL_DIMENSIONS: readonly string[] = [
   "functional_requirements",
   "acceptance_criteria",
   "code_quality",
@@ -867,10 +849,6 @@ export function listRuns(opts: ListRunsOptions = {}): Promise<RunSummary[]> {
 
 export function getRun(runId: string): Promise<RunOut> {
   return request<RunOut>(`/api/runs/${encodeURIComponent(runId)}`);
-}
-
-export function getRubric(runId: string): Promise<RubricOut> {
-  return request<RubricOut>(`/api/runs/${encodeURIComponent(runId)}/rubric`);
 }
 
 export function updateRubric(runId: string, content: RubricContent): Promise<RubricOut> {
@@ -2245,34 +2223,12 @@ export interface PriceEntry {
   updated_at: string;
 }
 
-export interface PricesOut {
-  prices: PriceEntry[];
-  /** Static fallback layer under the user table. */
-  static: Record<string, ModelPrice>;
-  /** POST /api/prices/sync is meaningful only when openrouter is configured. */
-  sync_available: boolean;
-}
-
 export interface PriceUpsert {
   model_glob: string;
   input_per_mtok_usd: number;
   output_per_mtok_usd: number;
   cache_read_per_mtok_usd?: number | null;
   local?: boolean;
-}
-
-export interface PriceSyncOut {
-  synced: number;
-  added: number;
-  updated: number;
-  skipped_user: number;
-  skipped_unpriced: number;
-  remote_count: number;
-  prices: PriceEntry[];
-}
-
-export function getPrices(): Promise<PricesOut> {
-  return request<PricesOut>("/api/prices");
 }
 
 /** Upsert a user rate by `model_glob` — matching row keeps its
@@ -2282,18 +2238,6 @@ export function upsertPrice(body: PriceUpsert): Promise<PriceEntry> {
     method: "PUT",
     body: JSON.stringify(body),
   });
-}
-
-export function deletePrice(id: string): Promise<void> {
-  return request<void>(`/api/prices/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  });
-}
-
-/** Pull OpenRouter /models pricing into model_prices (via the gateway's
- * pass-through — the api never talks to providers directly). */
-export function syncPrices(): Promise<PriceSyncOut> {
-  return request<PriceSyncOut>("/api/prices/sync", { method: "POST" });
 }
 
 // ---------------------------------------------------------------------------
@@ -2697,12 +2641,5 @@ export function postPairVote(
   return request<PairwiseVoteOut>(
     `/api/runs/${encodeURIComponent(runId)}/pair/${encodeURIComponent(pairId)}/vote`,
     { method: "POST", body: JSON.stringify(body) },
-  );
-}
-
-/** Every recorded pairwise vote for the run, newest first. */
-export function listPairVotes(runId: string): Promise<PairwiseVoteOut[]> {
-  return request<PairwiseVoteOut[]>(
-    `/api/runs/${encodeURIComponent(runId)}/votes`,
   );
 }

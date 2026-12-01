@@ -201,12 +201,6 @@ def get_preview_manager() -> PreviewManager:
     return _manager
 
 
-def reset_preview_manager() -> None:
-    """Test hook: drop the cached manager."""
-    global _manager
-    _manager = None
-
-
 _thumbnailer: Thumbnailer | None = None
 
 
@@ -234,12 +228,6 @@ def get_thumbnailer() -> Thumbnailer:
             desktop_budget_ms=settings.THUMB_DESKTOP_BUDGET_MS,
         )
     return _thumbnailer
-
-
-def reset_thumbnailer() -> None:
-    """Test hook: drop the cached thumbnailer."""
-    global _thumbnailer
-    _thumbnailer = None
 
 
 # ---------------------------------------------------------------------------

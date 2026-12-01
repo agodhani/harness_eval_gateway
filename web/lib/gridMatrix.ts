@@ -76,7 +76,7 @@ export function configGridKey(
 
 /** `adapter · packs` for the row detail line — never carries the model
  * (it is the column axis, not the row). */
-export function configRowDetail(
+function configRowDetail(
   hc: Record<string, unknown> | undefined,
 ): string {
   return harnessConfigLabel(stripCellKeys(hc));

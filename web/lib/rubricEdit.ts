@@ -52,14 +52,14 @@ export interface RubricDraft {
   criteria: CriterionDraft[];
 }
 
-export const MIN_DIMENSIONS = 1;
+const MIN_DIMENSIONS = 1;
 export const MAX_DIMENSIONS = 12;
 /** `scores.dimension` is String(128) — keep names under the column bound. */
-export const MAX_DIMENSION_NAME = 128;
+const MAX_DIMENSION_NAME = 128;
 
 /** Reserved `scores.dimension` pseudo-rows + flat-map keys the eval parser
  * owns — the backend rejects real dimensions under these names. */
-export const RESERVED_DIMENSION_NAMES = new Set([
+const RESERVED_DIMENSION_NAMES = new Set([
   "overall",
   "suite_pass",
   "scores",

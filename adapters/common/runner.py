@@ -233,19 +233,6 @@ def translate_lines(
     return events
 
 
-def _terminal_of(events: Iterable[dict[str, Any]]) -> str | None:
-    """Last ``terminal_state`` event's state, if any."""
-    state: str | None = None
-    for ev in events:
-        if ev.get("type") == "terminal_state":
-            payload = ev.get("payload")
-            if isinstance(payload, dict):
-                s = payload.get("terminal_state")
-                if isinstance(s, str) and s:
-                    state = s
-    return state
-
-
 def run_shim(
     *,
     harness: str,
