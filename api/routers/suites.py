@@ -184,15 +184,13 @@ async def run_suite(
     ``suite_run_id`` provenance. Tasks that declare ``adapter`` run only
     against the submitted configs selecting it — e.g. a ``prompt``-pinned
     task lands exclusively on prompt cells once PR25's adapter is
-    registered. Validation is shared: the probe RunCreate exercises the
-    full submitted matrix once, then per-task preset resolution happens
+    registered. The probe RunCreate validates the configurations used
+    by at least one task, then per-task preset resolution happens
     inside ``_persist_run`` — any failure aborts the batch (the session
     commits once at the end).
     """
     suite = _require_suite(slug)
 
-    # Shared validation on the full submitted matrix — identical checks a
-    # normal submit applies (adapter names, skill packs, provider catalog).
     probe = RunCreate(
         task_prompt="(suite run probe)",
         model_name=body.model_name,
@@ -204,15 +202,10 @@ async def run_suite(
         trials=body.trials,
     )
     _validate_harness_configs(probe)
-    warnings = await modelcheck.validate_run_models(probe, settings=get_settings())
-
-    suite_run = SuiteRun(suite_slug=suite.slug, suite_version=suite.version)
-    session.add(suite_run)
-    session.flush()  # assign suite_run.id for child FKs
-
-    children: list[SuiteRunChildOut] = []
+    configs_by_task = []
+    used_adapters: set[str] = set()
     for i, task in enumerate(suite.tasks):
-        configs = list(body.harness_configs)
+        configs = probe.harness_configs
         if task.adapter:
             configs = [hc for hc in configs if hc.adapter == task.adapter]
             if not configs:
@@ -225,6 +218,20 @@ async def run_suite(
                         f"adapter {task.adapter!r} or drop the pin"
                     ),
                 )
+        configs_by_task.append(configs)
+        used_adapters.update(hc.adapter for hc in configs)
+
+    effective_probe = probe.model_copy(update={
+        "harness_configs": [hc for hc in probe.harness_configs if hc.adapter in used_adapters],
+    })
+    warnings = await modelcheck.validate_run_models(effective_probe, settings=get_settings())
+
+    suite_run = SuiteRun(suite_slug=suite.slug, suite_version=suite.version)
+    session.add(suite_run)
+    session.flush()  # assign suite_run.id for child FKs
+
+    children: list[SuiteRunChildOut] = []
+    for i, (task, configs) in enumerate(zip(suite.tasks, configs_by_task, strict=True)):
         rc = RunCreate(
             # A preset_ref task's prompt is REPLACED by the preset body at
             # _persist_run — the placeholder is never persisted.

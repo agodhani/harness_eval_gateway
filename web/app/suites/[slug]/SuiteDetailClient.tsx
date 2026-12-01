@@ -60,9 +60,11 @@ function checkLabel(c: SuiteCheck): string {
 function RunLauncher({
   slug,
   pinnedAdapters,
+  hasUnpinnedTasks,
 }: {
   slug: string;
   pinnedAdapters: string[];
+  hasUnpinnedTasks: boolean;
 }) {
   const router = useRouter();
   const [model, setModel] = useState("");
@@ -101,9 +103,11 @@ function RunLauncher({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const supportsBedrock = picked.size > 0 && adapters.every(
-    (adapter) => !picked.has(adapter.name) || adapter.llm_protocol === "openai-chat-completions",
+  const effectiveAdapters = adapters.filter(
+    (adapter) => picked.has(adapter.name) && (hasUnpinnedTasks || pinnedAdapters.includes(adapter.name)),
   );
+  const supportsBedrock = effectiveAdapters.length > 0 &&
+    effectiveAdapters.every((adapter) => adapter.llm_protocol === "openai-chat-completions");
   const bedrockMismatch = model.trim().startsWith("bedrock/") && !supportsBedrock;
   const canSubmit = model.trim().length > 0 && picked.size > 0 && !bedrockMismatch && !submitting;
 
@@ -276,6 +280,7 @@ export default function SuiteDetailClient({ slug }: { slug: string }) {
       <div className="stack">
         <RunLauncher
           slug={suite.slug}
+          hasUnpinnedTasks={suite.tasks.some((task) => !task.adapter)}
           pinnedAdapters={[
             ...new Set(
               suite.tasks.flatMap((t) => (t.adapter ? [t.adapter] : [])),

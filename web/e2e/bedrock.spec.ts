@@ -49,36 +49,45 @@ test("connect, select, and disconnect a Bedrock model catalog", async ({ page })
   await expect(page.getByText(model.id, { exact: true })).toHaveCount(0);
 });
 
-test("suite launch only offers Bedrock to Chat Completions adapters", async ({ page }) => {
-  const model = "bedrock/amazon.nova-lite-v1:0";
-  await page.route("**/api/suites/bedrock-suite", (route) => route.fulfill({
-    json: {
-      slug: "bedrock-suite", title: "Bedrock suite", version: 1,
-      task_count: 0, checks_count: 0, tasks: [], recent_runs: [],
-    },
-  }));
-  await page.route("**/api/harnesses", (route) => route.fulfill({
-    json: [
-      { name: "codex", llm_protocol: "openai-responses" },
-      { name: "prompt", llm_protocol: "openai-chat-completions" },
-    ],
-  }));
-  await page.route("**/api/models?provider=bedrock", (route) => route.fulfill({
-    json: { models: [{ id: model }], provider: "bedrock", pull_supported: false },
-  }));
+for (const pinned of [false, true]) {
+  test(`suite launch checks the adapters used by ${pinned ? "pinned" : "unpinned"} tasks`, async ({ page }) => {
+    const model = "bedrock/amazon.nova-lite-v1:0";
+    await page.route("**/api/suites/bedrock-suite", (route) => route.fulfill({
+      json: {
+        slug: "bedrock-suite", title: "Bedrock suite", version: 1,
+        task_count: 1, checks_count: 0, recent_runs: [],
+        tasks: [{ id: "task", index: 0, adapter: pinned ? "prompt" : null, checks: [] }],
+      },
+    }));
+    await page.route("**/api/harnesses", (route) => route.fulfill({
+      json: [
+        { name: "codex", llm_protocol: "openai-responses" },
+        { name: "prompt", llm_protocol: "openai-chat-completions" },
+      ],
+    }));
+    await page.route("**/api/models?provider=bedrock", (route) => route.fulfill({
+      json: { models: [{ id: model }], provider: "bedrock", pull_supported: false },
+    }));
 
-  await page.goto("/suites/bedrock-suite");
-  const modelInput = page.getByLabel("Participant model");
-  const codex = page.getByRole("button", { name: "codex", exact: true });
-  await expect(codex).toHaveClass(/is-active/);
-  await expect(modelInput).not.toHaveAttribute("list");
-  await modelInput.fill(model);
-  await expect(page.getByRole("button", { name: "Run suite" })).toBeDisabled();
-  await expect(page.getByText("Bedrock requires a Chat Completions adapter.")).toBeVisible();
-
-  await page.getByRole("button", { name: "prompt", exact: true }).click();
-  await codex.click();
-  await expect(modelInput).toHaveAttribute("list", "suite-bedrock-models");
-  await expect(page.locator(`#suite-bedrock-models option[value="${model}"]`)).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "Run suite" })).toBeEnabled();
-});
+    await page.goto("/suites/bedrock-suite");
+    const modelInput = page.getByLabel("Participant model");
+    const codex = page.getByRole("button", { name: "codex", exact: true });
+    const prompt = page.getByRole("button", { name: "prompt", exact: true });
+    if (pinned) {
+      await expect(prompt).toHaveClass(/is-active/);
+      await codex.click();
+    } else {
+      await expect(codex).toHaveClass(/is-active/);
+      await expect(modelInput).not.toHaveAttribute("list");
+      await modelInput.fill(model);
+      await expect(page.getByRole("button", { name: "Run suite" })).toBeDisabled();
+      await expect(page.getByText("Bedrock requires a Chat Completions adapter.")).toBeVisible();
+      await prompt.click();
+      await codex.click();
+    }
+    await modelInput.fill(model);
+    await expect(modelInput).toHaveAttribute("list", "suite-bedrock-models");
+    await expect(page.locator(`#suite-bedrock-models option[value="${model}"]`)).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Run suite" })).toBeEnabled();
+  });
+}

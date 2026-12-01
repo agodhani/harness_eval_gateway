@@ -22,6 +22,7 @@ from sqlalchemy import select
 from api import suites as suite_store
 from api.deps import get_db
 from api.main import app
+from api.modelcheck import validate_run_models
 from api.routers import runs as runs_router
 from api.routers import suites as suites_router
 from db.models import Base, CheckerResult, Event, Run, Sandbox, Score, SuiteRun
@@ -445,6 +446,27 @@ def test_suite_run_adapter_pin_no_match_422(api) -> None:
         assert s.execute(select(Run).where(Run.suite_ref == "pinned-suite")).all() == []
         assert s.execute(select(Run).where(Run.suite_ref == "prompt-suite")).all() == []
         assert s.execute(select(SuiteRun)).all() == []
+
+
+def test_bedrock_suite_validates_only_adapters_used_by_tasks(api, monkeypatch) -> None:
+    async def no_catalog(*args):
+        return None
+
+    monkeypatch.setattr(suites_router.modelcheck, "validate_run_models", validate_run_models)
+    monkeypatch.setattr(suites_router.modelcheck, "_catalog_for", no_catalog)
+    payload = _run_body(
+        model_name="bedrock/amazon.nova-lite-v1:0",
+        harness_configs=[{"adapter": "prompt"}, {"adapter": "codex"}],
+    )
+    response = api.client.post("/api/suites/prompt-suite/run", json=payload)
+    assert response.status_code == 201, response.text
+    with api.session_factory() as session:
+        run = session.scalar(select(Run).where(Run.suite_ref == "prompt-suite"))
+        assert [config["adapter"] for config in run.config["harness_configs"]] == ["prompt"]
+
+    response = api.client.post("/api/suites/pinned-suite/run", json=payload)
+    assert response.status_code == 422
+    assert "(codex) cannot use Bedrock" in response.json()["detail"]
 
 
 def test_suite_run_unknown_preset_422_and_atomic(api) -> None:
