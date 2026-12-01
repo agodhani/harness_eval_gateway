@@ -47,6 +47,7 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
 | F32 | Judge quality: panel scoring + human override + blind A/B votes (`evaluator_models` 1–3 judge panel, per-judge score rows merged to mean+spread, human-score override winning its cell, anonymized pair sessions + dimension votes feeding win/loss + judge-agreement roll-ups, same-model warning based on actual participant cells) | ✅ | `api/schemas.py`, `api/routers/{runs,results}.py`, `api/modelcheck.py`, `orchestrator/{lifecycle,matrix}.py`, `evaluator/evaluate.py`, `db/models.py` (`Score.judge_model/source/note`, `PairwiseVote`) + migration `c7a9e1b3d5f2`, `web/lib/{api,modelRows,resubmit}.ts`, `web/app/submit/page.tsx`, `web/app/runs/[id]/RunDetailClient.tsx`, `web/app/runs/[id]/results/{ResultsClient,PairReview}.tsx` | `tests/unit/api/test_runs.py`, `test_results.py`, `test_modelcheck.py`, `tests/unit/orchestrator/test_lifecycle.py`, `test_rescore.py`, `tests/unit/evaluator/test_evaluate.py`, `tests/unit/db/test_migrations.py`, `web/lib/{modelRows,resubmit}.test.ts` |
 
 AWS Bedrock: [workspace setup and usage](docs/bedrock.md) · `gateway/{bedrock,bedrock_connection}.py` · `api/routers/bedrock.py` · `web/app/bedrock/` · `tests/unit/gateway/test_bedrock.py`.
+Suite launcher: compatible Bedrock model suggestions in `web/app/suites/[slug]/SuiteDetailClient.tsx`, covered by `web/e2e/bedrock.spec.ts`.
 
 ## Feature details
 
