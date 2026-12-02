@@ -77,6 +77,7 @@ services:
       # (non-secret only — upstream keys stay inside the gateway service).
       UPSTREAM_PROVIDER: ${UPSTREAM_PROVIDER:-ollama}
       PROVIDER_ROUTES: ${PROVIDER_ROUTES:-}
+      BEDROCK_ENCRYPTION_KEY: ${BEDROCK_ENCRYPTION_KEY:-}
       # Miniloop agent's per model-call timeout (seconds) — the control plane
       # injects this into each miniloop sandbox's agent env; it must exceed
       # the gateway's worst-case call hold ((1 + UPSTREAM_RETRY_ATTEMPTS) x
@@ -151,6 +152,7 @@ services:
       UPSTREAM_PROVIDER: ${UPSTREAM_PROVIDER:-ollama}
       PROVIDER_ROUTES: ${PROVIDER_ROUTES:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      BEDROCK_ENCRYPTION_KEY: ${BEDROCK_ENCRYPTION_KEY:-}
       OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}

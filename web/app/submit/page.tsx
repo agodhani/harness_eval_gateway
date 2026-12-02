@@ -250,6 +250,7 @@ export default function SubmitPage() {
    * MODEL_SUGGESTIONS when that catalog is missing/empty. */
   const suggestionsFor = (provider: string): string[] => {
     const cat = catalogs[provider];
+    if (provider === "bedrock") return cat?.models ?? [];
     return cat && cat.models.length ? cat.models : [...MODEL_SUGGESTIONS];
   };
 
@@ -1544,7 +1545,7 @@ export default function SubmitPage() {
               )}
               A row&apos;s provider only picks which upstream catalog to browse —
               the payload sends just the model name; actual routing resolves per
-              model via the gateway&apos;s PROVIDER_ROUTES.
+              model. IDs starting with <code>bedrock/</code> always use AWS Bedrock.
             </span>
           </div>
 

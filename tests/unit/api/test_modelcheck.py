@@ -61,6 +61,25 @@ def _patch_fetch(monkeypatch, catalog_or_exc):
     return calls
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("adapter", ["claude_code", "codex"])
+async def test_bedrock_rejects_native_api_adapters_even_with_catalog_unavailable(monkeypatch, adapter):
+    _patch_fetch(monkeypatch, None)
+    model = "bedrock/amazon.nova-lite-v1:0"
+    for body in (
+        _body(models=[model], harness_configs=[{"adapter": adapter}]),
+        _body(harness_configs=[{"adapter": adapter, "model": model}]),
+    ):
+        with pytest.raises(HTTPException, match="Chat Completions") as exc:
+            await modelcheck.validate_run_models(body, settings=_settings())
+        assert exc.value.status_code == 422
+    pinned_elsewhere = _body(
+        model_name=model,
+        harness_configs=[{"adapter": adapter, "model": "native-model"}, {"adapter": "prompt"}],
+    )
+    await modelcheck.validate_run_models(pinned_elsewhere, settings=_settings())
+
+
 # ---------------------------------------------------------------------------
 # provider resolution
 # ---------------------------------------------------------------------------

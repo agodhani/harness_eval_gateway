@@ -14,9 +14,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   ApiError,
+  getModels,
   getSuite,
   listHarnesses,
   runSuite,
+  type HarnessManifest,
   type SuiteCheck,
   type SuiteDetail,
 } from "@/lib/api";
@@ -58,26 +60,35 @@ function checkLabel(c: SuiteCheck): string {
 function RunLauncher({
   slug,
   pinnedAdapters,
+  hasUnpinnedTasks,
 }: {
   slug: string;
   pinnedAdapters: string[];
+  hasUnpinnedTasks: boolean;
 }) {
   const router = useRouter();
   const [model, setModel] = useState("");
-  const [adapters, setAdapters] = useState<string[]>([]);
+  const [bedrockModels, setBedrockModels] = useState<string[]>([]);
+  const [adapters, setAdapters] = useState<HarnessManifest[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    getModels("bedrock")
+      .then((catalog) => {
+        if (!cancelled) setBedrockModels(catalog.models.map((model) => model.id));
+      })
+      .catch(() => { /* Bedrock is optional; freeform input still works. */ });
     void (async () => {
       await Promise.resolve();
       try {
         const hs = await listHarnesses();
         if (cancelled) return;
-        const names = hs.map((h) => h.name).filter(Boolean);
-        setAdapters(names);
+        const available = hs.filter((h) => h.name);
+        const names = available.map((h) => h.name);
+        setAdapters(available);
         if (names.length && picked.size === 0) {
           const pinned = pinnedAdapters.filter((n) => names.includes(n));
           setPicked(new Set(pinned.length ? pinned : [names[0]]));
@@ -92,7 +103,13 @@ function RunLauncher({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const canSubmit = model.trim().length > 0 && picked.size > 0 && !submitting;
+  const effectiveAdapters = adapters.filter(
+    (adapter) => picked.has(adapter.name) && (hasUnpinnedTasks || pinnedAdapters.includes(adapter.name)),
+  );
+  const supportsBedrock = effectiveAdapters.length > 0 &&
+    effectiveAdapters.every((adapter) => adapter.llm_protocol === "openai-chat-completions");
+  const bedrockMismatch = model.trim().startsWith("bedrock/") && !supportsBedrock;
+  const canSubmit = model.trim().length > 0 && picked.size > 0 && !bedrockMismatch && !submitting;
 
   async function onRun() {
     if (!canSubmit) return;
@@ -131,16 +148,22 @@ function RunLauncher({
           type="text"
           placeholder="Participant model — e.g. qwen2.5-coder:3b"
           aria-label="Participant model"
+          list={supportsBedrock ? "suite-bedrock-models" : undefined}
           value={model}
           onChange={(e) => setModel(e.target.value)}
         />
+        {supportsBedrock && (
+          <datalist id="suite-bedrock-models">
+            {bedrockModels.map((id) => <option key={id} value={id} />)}
+          </datalist>
+        )}
         <div className="chip-row" role="group" aria-label="Adapters">
           {adapters.length === 0 ? (
             <span className="faint" style={{ fontSize: "0.8rem" }}>
               no adapters listed — is the API up?
             </span>
           ) : (
-            adapters.map((a) => {
+            adapters.map(({ name: a }) => {
               const on = picked.has(a);
               return (
                 <button
@@ -173,6 +196,7 @@ function RunLauncher({
           {submitting ? "Launching…" : "▶ Run suite"}
         </button>
       </div>
+      {bedrockMismatch && <ErrorNote>Bedrock requires a Chat Completions adapter.</ErrorNote>}
       {error ? <ErrorNote>{error}</ErrorNote> : null}
     </Card>
   );
@@ -256,6 +280,7 @@ export default function SuiteDetailClient({ slug }: { slug: string }) {
       <div className="stack">
         <RunLauncher
           slug={suite.slug}
+          hasUnpinnedTasks={suite.tasks.some((task) => !task.adapter)}
           pinnedAdapters={[
             ...new Set(
               suite.tasks.flatMap((t) => (t.adapter ? [t.adapter] : [])),

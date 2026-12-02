@@ -84,6 +84,8 @@ from starlette.types import Send
 
 from api.schemas import EventSource, EventType
 from gateway import metering
+from gateway.bedrock import bedrock_max_tokens
+from gateway.bedrock_connection import BedrockError
 from gateway.cache import CachedResponse, ResponseCache
 from gateway.config import ProviderName, get_settings
 from gateway.creds import CredClaims
@@ -480,6 +482,8 @@ async def chat_completions(
     provider: Annotated[ProviderName, Depends(get_provider)],
     cache: Annotated[ResponseCache | None, Depends(get_response_cache)],
 ) -> Response:
+    if provider == "bedrock":
+        cache = None
     # --- streaming callers (pi and other OpenAI-compatible CLIs always set
     # stream:true and parse SSE — a forced non-streamed JSON body reads as an
     # empty stream to them): pass through with a metering tee. The shared
@@ -699,7 +703,13 @@ async def _budget_gate(
         }
     )
     used = await asyncio.to_thread(_tokens_used, run_uuid)
-    estimate = metering.max_tokens_estimate(body)
+    if provider == "bedrock":
+        try:
+            estimate = bedrock_max_tokens(body) or 0
+        except BedrockError as exc:
+            return JSONResponse(status_code=exc.status, content={"error": {"message": str(exc)}})
+    else:
+        estimate = metering.max_tokens_estimate(body)
     limit = metering.token_budget(claims, settings) + int(bstate["added_tokens"])
     if used + estimate > limit:
         await metering.emit_error(

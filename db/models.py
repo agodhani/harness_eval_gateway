@@ -39,6 +39,14 @@ class Base(DeclarativeBase):
     pass
 
 
+class BedrockConnection(Base):
+    __tablename__ = "bedrock_connection"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    region: Mapped[str] = mapped_column(String(40))
+    ciphertext: Mapped[str] = mapped_column(Text)
+
+
 class Run(Base):
     """One submitted evaluation: task prompt + model + harness configs."""
 

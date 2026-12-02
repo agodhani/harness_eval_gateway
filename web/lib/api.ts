@@ -1638,6 +1638,7 @@ export const PROVIDERS: readonly string[] = [
   "openrouter",
   "openai",
   "anthropic",
+  "bedrock",
 ];
 
 /** Live model catalog. `provider` forwards as the gateway's
@@ -1645,6 +1646,34 @@ export const PROVIDERS: readonly string[] = [
  * configured default upstream. */
 export function getModels(provider?: string): Promise<ModelsOut> {
   return request<ModelsOut>(`/api/models${qs({ provider })}`);
+}
+
+export interface BedrockConnection {
+  enabled: boolean;
+  region: string | null;
+}
+
+export interface BedrockCredentials {
+  region: string;
+  access_key_id: string;
+  secret_access_key: string;
+  session_token?: string;
+}
+
+export function getBedrockConnection(): Promise<BedrockConnection> {
+  return request<BedrockConnection>("/api/bedrock");
+}
+
+export function testBedrockConnection(credentials: BedrockCredentials): Promise<ModelInfo[]> {
+  return request<ModelInfo[]>("/api/bedrock/test", { method: "POST", body: JSON.stringify(credentials) });
+}
+
+export function saveBedrockConnection(credentials: BedrockCredentials): Promise<ModelInfo[]> {
+  return request<ModelInfo[]>("/api/bedrock", { method: "PUT", body: JSON.stringify(credentials) });
+}
+
+export function disconnectBedrock(): Promise<void> {
+  return request<void>("/api/bedrock", { method: "DELETE" });
 }
 
 /** One NDJSON progress line from `ollama pull` (status/digest/total/completed). */

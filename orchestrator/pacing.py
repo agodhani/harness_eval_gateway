@@ -67,6 +67,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from db.models import Event, Run, Sandbox
+from gateway.bedrock_connection import is_bedrock_model
 
 from . import state_machine
 from .events import emit
@@ -483,6 +484,8 @@ def provider_for_model(settings: Any, model: str) -> str:
     globs in declaration order, first match wins; local-name globs (no
     ``/``) never swallow a ``vendor/model`` id; ``UPSTREAM_PROVIDER`` is
     the fallback."""
+    if is_bedrock_model(model):
+        return "bedrock"
     lowered = str(model or "").lower()
     namespaced = "/" in lowered
     for glob, provider in _provider_routes(

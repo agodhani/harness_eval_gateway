@@ -32,9 +32,12 @@ from typing import TYPE_CHECKING
 import httpx
 from fastapi import HTTPException
 
+from gateway.bedrock_connection import is_bedrock_model
+from orchestrator import adapters
+
 if TYPE_CHECKING:
     from api.config import Settings
-    from api.schemas import RunCreate
+    from api.schemas import HarnessConfigIn, RunCreate
 
 log = logging.getLogger(__name__)
 
@@ -93,6 +96,8 @@ def _provider_for_model(settings: Settings, model: str) -> str:
     """Mirror of ``gateway.config.Settings.provider_for_model`` —
     ``PROVIDER_ROUTES`` globs in declaration order, first match wins;
     local-name globs (no ``/``) never swallow a ``vendor/model`` id."""
+    if is_bedrock_model(model):
+        return "bedrock"
     lowered = model.lower()
     namespaced = "/" in lowered
     for glob, provider in _provider_routes(
@@ -106,7 +111,9 @@ def _provider_for_model(settings: Settings, model: str) -> str:
     return getattr(settings, "UPSTREAM_PROVIDER", "ollama") or "ollama"
 
 
-def _spec_models(body: RunCreate) -> list[_ModelUse]:
+def _spec_models(
+    body: RunCreate, indexed_configs: list[tuple[int, HarnessConfigIn]]
+) -> list[_ModelUse]:
     """Every (label, model) the spec can execute, deduped.
 
     ``model_name`` + ``models[]`` run under ANY unpinned harness config, so
@@ -126,7 +133,7 @@ def _spec_models(body: RunCreate) -> list[_ModelUse]:
         out.append(_ModelUse(label=label, model=m, needs_tools=needs_tools, context=context))
 
     tool_adapters = sorted(
-        {hc.adapter for hc in body.harness_configs} - TOOL_OPTIONAL_ADAPTERS
+        {hc.adapter for _, hc in indexed_configs} - TOOL_OPTIONAL_ADAPTERS
     )
     participants_need_tools = bool(tool_adapters)
     context = f"configured harness adapter(s) {', '.join(tool_adapters)}"
@@ -138,7 +145,7 @@ def _spec_models(body: RunCreate) -> list[_ModelUse]:
     )
     for m in body.models or []:
         add("models[]", m, needs_tools=participants_need_tools, context=context)
-    for i, hc in enumerate(body.harness_configs):
+    for i, hc in indexed_configs:
         add(
             f"harness_configs[{i}].model",
             hc.model,
@@ -206,7 +213,7 @@ async def _fetch_catalog(settings: Settings, provider: str) -> Catalog | None:
         "Authorization": f"Bearer {_service_cred(settings.GATEWAY_CRED_SECRET)}",
         "x-heg-provider": provider,
     }
-    async with httpx.AsyncClient(timeout=_CATALOG_TIMEOUT) as client:
+    async with httpx.AsyncClient(timeout=15.0 if provider == "bedrock" else _CATALOG_TIMEOUT) as client:
         resp = await client.get(
             f"{settings.GATEWAY_URL.rstrip('/')}/v1/models", headers=headers
         )
@@ -255,7 +262,9 @@ async def _catalog_for(settings: Settings, provider: str) -> Catalog | None:
     return catalog
 
 
-async def validate_run_models(body: RunCreate, *, settings: Settings) -> list[str]:
+async def validate_run_models(
+    body: RunCreate, *, settings: Settings, active_adapters: set[str] | None = None
+) -> list[str]:
     """Catalog-check every model the spec exercises; return advisory warnings.
 
     Hard 422 when the provider reports capabilities and the model lacks
@@ -263,9 +272,33 @@ async def validate_run_models(body: RunCreate, *, settings: Settings) -> list[st
     provider's own capability report, mirroring the ollama error text the
     sandbox would die with (``<model> does not support tools``).
     """
+    indexed_configs = [
+        (i, hc)
+        for i, hc in enumerate(body.harness_configs)
+        if active_adapters is None or hc.adapter in active_adapters
+    ]
+    participants = [body.model_name, *(body.models or [])]
+    if any(
+        _provider_for_model(settings, model) == "bedrock"
+        for model in [*participants, *(hc.model for _, hc in indexed_configs if hc.model)]
+    ):
+        protocols = {manifest["name"]: manifest.get("llm_protocol") for manifest in adapters.harnesses()}
+        for i, hc in indexed_configs:
+            if protocols.get(hc.adapter) == "openai-chat-completions":
+                continue
+            if any(
+                _provider_for_model(settings, model) == "bedrock"
+                for model in ([hc.model] if hc.model else participants)
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"harness_configs[{i}] ({hc.adapter}) cannot use Bedrock: "
+                    "choose a Chat Completions adapter or a different model.",
+                )
+
     warnings: list[str] = []
     by_provider: dict[str, list[_ModelUse]] = {}
-    for use in _spec_models(body):
+    for use in _spec_models(body, indexed_configs):
         by_provider.setdefault(_provider_for_model(settings, use.model), []).append(use)
     for provider, uses in by_provider.items():
         catalog = await _catalog_for(settings, provider)
