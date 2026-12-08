@@ -57,6 +57,8 @@ import {
 } from "@/lib/resubmit";
 import { ComboInput } from "@/components/ComboInput";
 import { SavePresetDialog } from "@/components/SavePresetDialog";
+import { ModelChecksEditor } from "@/components/ModelChecksEditor";
+import { formatModelChecks, parseModelChecks } from "@/lib/modelChecks";
 import {
   Badge,
   Card,
@@ -177,6 +179,7 @@ export default function SubmitPage() {
   const [presetQuery, setPresetQuery] = useState("");
   const [presetCategory, setPresetCategory] = useState("");
   const [presetNotice, setPresetNotice] = useState<string | null>(null);
+  const [modelChecksDraft, setModelChecksDraft] = useState<string | null>(null);
   const [savePresetOpen, setSavePresetOpen] = useState(false);
   // PR23 — rubric generation steering. `rubricTemplate` names a template
   // from GET /api/rubric-templates whose dimensions/criteria become the
@@ -330,6 +333,7 @@ export default function SubmitPage() {
         selectPreset(spec.preset_ref);
         setTaskMode("preset");
       }
+      if (spec.model_checks) setModelChecksDraft(formatModelChecks(spec.model_checks));
       setModelRows(
         spec.models.length
           ? spec.models.map((m) => ({
@@ -550,6 +554,9 @@ export default function SubmitPage() {
   const selectedPreset = useMemo(
     () => (presets ?? []).find((p) => p.slug === presetSlug) ?? null,
     [presets, presetSlug],
+  );
+  const modelChecksText = modelChecksDraft ?? formatModelChecks(
+    taskMode === "preset" ? selectedPreset?.model_checks ?? [] : [],
   );
   /** Slug set but absent from a LOADED library — the picker flags it and
    * validation forces a re-pick (submitting it would 422 anyway). */
@@ -959,6 +966,7 @@ export default function SubmitPage() {
 
     setSubmitting(true);
     try {
+      const model_checks = modelChecksDraft === null ? undefined : parseModelChecks(modelChecksDraft);
       const run = await createRun({
         // Preset mode sends the selected preset's body (the server replaces
         // task_prompt with the preset verbatim anyway — it must just be
@@ -970,6 +978,7 @@ export default function SubmitPage() {
               "(resolved server-side from preset)"
             : taskPrompt.trim(),
         preset_ref: taskMode === "preset" ? presetSlug : null,
+        model_checks,
         model_name,
         models,
         harness_configs,
@@ -1222,6 +1231,7 @@ export default function SubmitPage() {
                       className="btn btn--sm"
                       onClick={() => {
                         setTaskPrompt(selectedPreset.task_prompt);
+                        setModelChecksDraft(modelChecksText);
                         selectPreset(null);
                         setTaskMode("custom");
                       }}
@@ -1276,6 +1286,16 @@ export default function SubmitPage() {
               ) : null}
             </div>
           )}
+
+          <ModelChecksEditor
+            value={modelChecksText}
+            onChange={setModelChecksDraft}
+            disabled={submitting}
+            usingPreset={taskMode === "preset"}
+            onReset={taskMode === "preset" && modelChecksDraft !== null
+              ? () => setModelChecksDraft(null)
+              : undefined}
+          />
 
           {/* PR24 — task inputs: seed every sandbox's workspace from a
               public repo or a staged archive before the agent starts. */}
@@ -2196,6 +2216,7 @@ export default function SubmitPage() {
       {savePresetOpen ? (
         <SavePresetDialog
           taskPrompt={taskPrompt}
+          initialChecks={modelChecksText}
           initialTitle={taskPrompt.trim().split("\n")[0]?.slice(0, 80) ?? ""}
           onClose={() => setSavePresetOpen(false)}
           onSaved={(p) => {
@@ -2206,6 +2227,7 @@ export default function SubmitPage() {
               prev ? [...prev.filter((x) => x.slug !== p.slug), p] : [p],
             );
             selectPreset(p.slug);
+            setModelChecksDraft(null);
             setTaskMode("preset");
             setPresetNotice(`Saved "${p.title}" — now selected as the task preset.`);
           }}

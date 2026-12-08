@@ -2424,6 +2424,45 @@ gain headroom (or warn) instead of dying at a hard cap.
   human override fixes them in place, blind votes give a judge-quality
   signal independent of the judge.
 
+### Model grading checks ✅
+
+Configure named pass/fail checks when submitting a run or saving/editing a task
+preset. A run snapshots preset defaults unless the submitter supplies a replacement
+list (an empty list disables them). Vendored presets can define a JSON array in
+the `model_checks` frontmatter field. The Results page shows every check's cell,
+verdict and reason alongside, but not included in, the rubric scores or suite
+checker roll-ups.
+
+- **Output criteria:** case-sensitive `contains` and `not_contains`, RE2
+  `regex` (no backreferences or lookaround), strict `json`, structural
+  `json_schema`, character `length`,
+  and Markdown `required_sections`. Schema checks support types, properties,
+  required keys, arrays, enum/const and numeric/size constraints; use a separate
+  regex check for patterns. References and other unsupported schema keywords
+  are rejected.
+- **A2UI:** `a2ui` checks one standard-catalog v0.8 component tree (JSON array
+  or newline-delimited protocol messages, or a normalized `{root, components}`
+  object). It checks known types, required properties, unique component IDs,
+  resolvable child references, and a connected tree, not rendering or data bindings.
+- **Grounding:** `grounding` uses named `sources`. It validates `[source-id]`
+  references, literal double-quoted evidence (against the immediately following
+  source ID if present) and optional literal `required_claims`. Set `judge: true`
+  to have the run's primary evaluator additionally assess factual support via
+  the gateway; the deterministic check alone does not establish semantic support.
+- **Writing style:** `style` supports banned phrases, maximum sentence length
+  and estimated passive sentences, minimum estimated Flesch reading ease, and
+  formal/neutral tone heuristics for English prose.
+
+Prompt cells are measured against their response at `output.txt`; container
+cells must write `output.txt` in the workspace. Missing or oversized (>256 KiB)
+output fails with an explanation. `POST /api/runs` and the preset endpoints
+accept `model_checks`; `GET /api/runs/{id}/results` exposes them separately
+as `sandboxes[].model_checks`. Implementation: `scoring/{model_checks,a2ui}.py`,
+`evaluator/grounding.py`, `orchestrator/lifecycle.py::_run_model_checks`, and
+`web/components/ModelChecksEditor.tsx`. Covered by
+`tests/unit/scoring/test_model_checks.py`, preset/results/lifecycle tests, and
+`web/lib/modelChecks.test.ts`.
+
 ## Implementation sequence
 
 **Phase 0 — foundation (sequential):** F0 scaffold + base schema.

@@ -36,10 +36,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from db.models import CheckerResult, Event, Rubric, Run, Sandbox, Score
+from evaluator.grounding import judge_grounding
 from gateway.creds import mint_cred
 from gateway.metering import tokens_used
 from sandbox.runtime import SandboxRuntime
 from scoring import checkers
+from scoring.model_checks import MODEL_CHECKS, GroundingCheck, measure_checks, read_output
 
 from . import monitor, pacing, prompt_cell, provision, state_machine
 from .events import emit
@@ -511,6 +513,60 @@ async def _run_suite_checks(
         session.commit()
 
 
+async def _run_model_checks(
+    session_factory: sessionmaker[Session],
+    run: Run,
+    settings: Any,
+    sandbox_ids: Collection[uuid.UUID] | None,
+) -> None:
+    checks = MODEL_CHECKS.validate_python((run.config or {}).get("model_checks", []))
+    if not checks:
+        return
+    model = (judge_models(run.config, run.model_name) or [run.model_name])[0]
+    stmt = select(Sandbox).where(Sandbox.run_id == run.id).order_by(Sandbox.id)
+    if sandbox_ids is not None:
+        stmt = stmt.where(Sandbox.id.in_(sandbox_ids))
+    with session_factory() as session:
+        sandboxes = session.scalars(stmt).all()
+    for sandbox in sandboxes:
+        output, read_error = (
+            await asyncio.to_thread(read_output, Path(sandbox.artifact_path))
+            if sandbox.artifact_path
+            else (None, "cell did not produce an output artifact")
+        )
+        outcomes = await asyncio.to_thread(measure_checks, checks, output, read_error)
+        rows = []
+        for check, (kind, identity, passed, detail) in zip(checks, outcomes, strict=True):
+            if passed and isinstance(check, GroundingCheck) and check.judge and output is not None:
+                cred = mint_cred(
+                    run_id=run.id,
+                    sandbox_id=sandbox.id,
+                    secret=settings.GATEWAY_CRED_SECRET,
+                    ttl_seconds=120,
+                    max_tokens=_run_tokens_used(session_factory, run.id)
+                    + int(settings.EVAL_TOKEN_BUDGET),
+                )
+                passed, detail = await judge_grounding(
+                    gateway_url=settings.GATEWAY_URL,
+                    cred=cred,
+                    model=model,
+                    output=output,
+                    sources=check.sources,
+                )
+            rows.append(CheckerResult(
+                run_id=run.id,
+                sandbox_id=sandbox.id,
+                check_type=kind,
+                spec=identity,
+                status="pass" if passed else "fail",
+                passed=passed,
+                detail=detail,
+            ))
+        with session_factory() as session:
+            session.add_all(rows)
+            session.commit()
+
+
 async def _evaluate_all(
     *,
     session_factory: sessionmaker[Session],
@@ -528,6 +584,7 @@ async def _evaluate_all(
     defaults reproduce the original lifecycle pass (latest approved rubric,
     all artifact-bearing sandboxes, run's evaluator_model).
     """
+    await _run_model_checks(session_factory, run, settings, sandbox_ids)
     if rubric is None:
         rubric = _latest_approved_rubric(session_factory, run.id)
     if rubric is None:
@@ -942,6 +999,7 @@ async def _run_lifecycle(
     artifact_sandboxes = _sandboxes_with_artifacts(session_factory, run_id)
     queued_count = pacing.queued_sandbox_count(session_factory, run_id) if cap else 0
     if not running_ids and not artifact_sandboxes and not queued_count:
+        await _run_model_checks(session_factory, run, settings, None)
         _set_run_status(
             session_factory,
             run_id,

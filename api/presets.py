@@ -21,6 +21,7 @@ link is provenance, the stored prompt is the comparison contract.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass, field
@@ -28,10 +29,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from adapters.miniloop.skills import parse_frontmatter
 from db.models import TaskPreset
+from scoring.model_checks import MODEL_CHECKS, ModelCheck
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -91,6 +94,7 @@ class Preset:
     # PR23: ``{"template"|"hint"|"dimensions"}`` rubric-basis hint a submit
     # falls back to when RunCreate.rubric_template is absent.
     suggested_rubric: dict[str, Any] | None = None
+    model_checks: list[ModelCheck] = field(default_factory=list)
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -216,6 +220,10 @@ def parse_preset_md(text: str, *, filename: str) -> Preset:
         )
     if not prompt:
         raise PresetError("invalid_body", f"{filename}: empty task prompt body")
+    try:
+        checks = MODEL_CHECKS.validate_python(json.loads(meta.get("model_checks", "[]")))
+    except (json.JSONDecodeError, ValidationError) as exc:
+        raise PresetError("invalid_body", f"{filename}: invalid model_checks: {exc}") from exc
     return Preset(
         slug=slug,
         title=_scalar(meta["title"]),
@@ -228,6 +236,7 @@ def parse_preset_md(text: str, *, filename: str) -> Preset:
         suggested_adapter=_scalar(meta.get("suggested_adapter")) or None,
         suggested_models=_list_value(meta.get("suggested_models")),
         suggested_rubric=_suggested_rubric_value(meta.get("suggested_rubric")),
+        model_checks=checks,
     )
 
 
@@ -298,6 +307,7 @@ def user_to_preset(row: TaskPreset) -> Preset:
         suggested_rubric=dict(row.suggested_rubric)
         if isinstance(row.suggested_rubric, dict)
         else None,
+        model_checks=MODEL_CHECKS.validate_python(row.model_checks or []),
         created_at=row.created_at,
         updated_at=row.updated_at,
     )

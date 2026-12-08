@@ -25,6 +25,7 @@ from pydantic import (
 
 from api.pricing import ModelPrice
 from sandbox import seeds
+from scoring.model_checks import ModelChecks
 
 # Re-exported so the control-plane score payloads live in one module — the
 # results API embeds AnalysisReport on SandboxResult (see bottom section).
@@ -400,6 +401,7 @@ class RunCreate(BaseModel):
     preset_ref: Annotated[str, StringConstraints(strip_whitespace=True)] | None = Field(
         default=None, max_length=64
     )
+    model_checks: ModelChecks | None = None
     model_name: Annotated[str, StringConstraints(strip_whitespace=True)] = Field(
         min_length=1, max_length=255
     )
@@ -1122,6 +1124,7 @@ class PresetOut(BaseModel):
     # explicit ``rubric_template`` was sent (``{"template"|"hint"|
     # "dimensions"}`` — see _validate_suggested_rubric).
     suggested_rubric: dict[str, Any] | None = None
+    model_checks: ModelChecks = Field(default_factory=list)
     created_at: datetime | None = None
     updated_at: datetime | None = None
     # Library-browse aggregates — every run whose preset_ref matches the
@@ -1163,6 +1166,7 @@ class PresetCreate(BaseModel):
     )
     # PR23 — optional rubric basis the preset's submits fall back to.
     suggested_rubric: dict[str, Any] | None = None
+    model_checks: ModelChecks = Field(default_factory=list)
 
     @field_validator("tags", "suggested_models", mode="after")
     @classmethod
@@ -1208,6 +1212,7 @@ class PresetUpdate(BaseModel):
     )
     # PR23 — explicit null clears the suggestion; omit keeps it.
     suggested_rubric: dict[str, Any] | None = None
+    model_checks: ModelChecks | None = None
 
     @field_validator("tags", "suggested_models", mode="after")
     @classmethod

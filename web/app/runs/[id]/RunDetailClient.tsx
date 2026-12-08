@@ -1074,6 +1074,7 @@ export default function RunDetailClient({ runId }: { runId: string }) {
       {savePresetOpen ? (
         <SavePresetDialog
           taskPrompt={run.task_prompt}
+          initialChecks={JSON.stringify(run.config.model_checks ?? [], null, 2)}
           initialTitle={run.task_prompt.trim().split("\n")[0]?.slice(0, 80) ?? ""}
           onClose={() => setSavePresetOpen(false)}
           onSaved={(p) => {
