@@ -212,7 +212,8 @@ def _forward_protocol_headers(
 # 502/503/504s — failing the request straight to the harness kills the lane
 # on a transient. ``_upstream_post`` retries transport errors and those
 # statuses up to ``UPSTREAM_RETRY_ATTEMPTS`` extra times with exponential
-# backoff; 4xx/429s and failures once the response started streaming to the
+# backoff under one deadline, or until the caller disconnects. 4xx/429s
+# and failures once the response started streaming to the
 # client are NEVER retried. Each retry emits an ``upstream_retry``-staged
 # error event (kept distinct from ``stage="upstream"`` so the monitor's
 # error threshold still bounds the OUTER failure count).
@@ -316,34 +317,128 @@ async def _emit_client_disconnected(
 
 async def _upstream_post(
     *,
+    request: Request,
     upstream: httpx.AsyncClient,
     path: str,
     body: dict[str, Any],
     claims: CredClaims,
     provider: ProviderName,
-    request_headers: Mapping[str, str] | None,
     stream: bool,
     started: float,
     meter: bool = True,
     timing: dict[str, int] | None = None,
-) -> httpx.Response | JSONResponse:
-    """POST ``body`` upstream, retrying transient failures before giving up.
-
-    Returns the upstream ``httpx.Response`` once a response is available
-    (headers-received when ``stream=True``) — INCLUDING final-failure
-    statuses, which callers meter and forward verbatim — or a 502
-    ``JSONResponse`` when every attempt died in transport (the historical
-    upstream-error path). The request body is identical across attempts.
-
-    ``timing`` (PR30) is an out-param: on the buffered path (``stream=False``)
-    it receives ``ttft_ms`` — the time from ``started`` to the first content
-    byte of the final attempt's body. Streamed callers measure their own
-    first chunk in the metering tee instead.
-    """
+) -> httpx.Response | Response:
+    """Bound all attempts and backoff, stopping early if the client leaves."""
     settings = get_settings()
     max_tries = 1 + max(0, settings.UPSTREAM_RETRY_ATTEMPTS)
     backoff_base = settings.UPSTREAM_RETRY_BACKOFF_SECONDS
-    headers = _forward_protocol_headers(request_headers or {}, provider)
+    budget = (
+        max_tries * settings.UPSTREAM_TIMEOUT_SECONDS
+        + backoff_base * (2 ** (max_tries - 1) - 1)
+    )
+    deadline = anyio.move_on_after(budget)
+    disconnected = False
+    result: httpx.Response | None = None
+    failure: httpx.HTTPError | None = None
+    disconnect_message = "client disconnected while awaiting upstream response"
+
+    async def watch_disconnect(*, task_status: anyio.abc.TaskStatus[None]) -> None:
+        nonlocal disconnected
+        task_status.started()
+        # FastAPI has already read the full body. Release receive before
+        # returning so StreamingResponse can listen for later disconnects.
+        if (await request.receive())["type"] == "http.disconnect":
+            disconnected = True
+            group.cancel_scope.cancel()
+
+    try:
+        async with anyio.create_task_group() as group:
+            try:
+                await group.start(watch_disconnect)
+                with deadline:
+                    try:
+                        await anyio.lowlevel.checkpoint_if_cancelled()
+                        result = await _retry_upstream_post(
+                            upstream=upstream,
+                            path=path,
+                            body=body,
+                            claims=claims,
+                            provider=provider,
+                            headers=_forward_protocol_headers(request.headers, provider),
+                            stream=stream,
+                            started=started,
+                            meter=meter,
+                            timing=timing,
+                            max_tries=max_tries,
+                            backoff_base=backoff_base,
+                        )
+                    except httpx.HTTPError as exc:
+                        failure = exc
+            finally:
+                group.cancel_scope.cancel()
+    except asyncio.CancelledError:
+        if result is not None:
+            with anyio.CancelScope(shield=True):
+                await result.aclose()
+        await _emit_client_disconnected(
+            claims,
+            meter=meter,
+            provider=provider,
+            latency_ms=int((time.monotonic() - started) * 1000),
+            message=disconnect_message,
+        )
+        raise
+    if disconnected:
+        if result is not None:
+            await result.aclose()
+        await _emit_client_disconnected(
+            claims,
+            meter=meter,
+            provider=provider,
+            latency_ms=int((time.monotonic() - started) * 1000),
+            message=disconnect_message,
+        )
+        return Response(status_code=499)
+    if deadline.cancel_called:
+        code = status.HTTP_504_GATEWAY_TIMEOUT
+        message = "upstream retry deadline exceeded"
+    elif failure is not None:
+        code = status.HTTP_502_BAD_GATEWAY
+        message = f"upstream request failed: {failure}"
+    else:
+        assert result is not None
+        return result
+    if result is not None:
+        await result.aclose()
+    if meter:
+        await metering.emit_error(
+            claims,
+            stage="upstream",
+            message=f"{type(failure).__name__}: {failure}" if failure is not None else message,
+            latency_ms=int((time.monotonic() - started) * 1000),
+            provider=provider,
+        )
+    return JSONResponse(
+        status_code=code, content={"error": {"message": message, "type": "upstream_error"}}
+    )
+
+
+async def _retry_upstream_post(
+    *,
+    upstream: httpx.AsyncClient,
+    path: str,
+    body: dict[str, Any],
+    claims: CredClaims,
+    provider: ProviderName,
+    headers: Mapping[str, str] | None,
+    stream: bool,
+    started: float,
+    meter: bool,
+    timing: dict[str, int] | None,
+    max_tries: int,
+    backoff_base: float,
+) -> httpx.Response:
+    """Retry before returning the upstream response, including final error statuses."""
     attempt = 0
     while True:
         attempt += 1
@@ -366,7 +461,8 @@ async def _upstream_post(
                 finally:
                     # Deterministic release — a mid-body transport error
                     # skips aiter_raw's own end-of-stream close.
-                    await resp.aclose()
+                    with anyio.CancelScope(shield=True):
+                        await resp.aclose()
         except httpx.HTTPError as exc:
             if isinstance(exc, _RETRYABLE_UPSTREAM_ERRORS) and attempt < max_tries:
                 delay = backoff_base * (2 ** (attempt - 1))
@@ -381,25 +477,7 @@ async def _upstream_post(
                 )
                 await asyncio.sleep(delay)
                 continue
-            # Terminal transport failure — the historical upstream error.
-            latency_ms = int((time.monotonic() - started) * 1000)
-            if meter:
-                await metering.emit_error(
-                    claims,
-                    stage="upstream",
-                    message=f"{type(exc).__name__}: {exc}",
-                    latency_ms=latency_ms,
-                    provider=provider,
-                )
-            return JSONResponse(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                content={
-                    "error": {
-                        "message": f"upstream request failed: {exc}",
-                        "type": "upstream_error",
-                    }
-                },
-            )
+            raise
         if resp.status_code in _RETRYABLE_UPSTREAM_STATUSES and attempt < max_tries:
             # Drain the failed attempt before retrying — frees the
             # connection and captures the upstream's own error text.
@@ -410,10 +488,12 @@ async def _upstream_post(
                 ]
             except Exception as exc:  # noqa: BLE001 — drain is best-effort
                 log.debug("upstream retry: error body drain failed: %s", exc)
-            try:
-                await resp.aclose()
-            except Exception as exc:  # noqa: BLE001 — response is dead anyway
-                log.debug("upstream retry: response close failed: %s", exc)
+            finally:
+                with anyio.CancelScope(shield=True):
+                    try:
+                        await resp.aclose()
+                    except Exception as exc:  # noqa: BLE001 — response is dead anyway
+                        log.debug("upstream retry: response close failed: %s", exc)
             delay = backoff_base * (2 ** (attempt - 1))
             await _emit_upstream_retry(
                 claims,
@@ -505,13 +585,13 @@ async def chat_completions(
             out.setdefault("num_ctx", 32_768)
             out.setdefault("keep_alive", "30m")
         return await _passthrough(
+            request=request,
             path="/v1/chat/completions",
             api="openai",
             body=out,
             claims=claims,
             upstream=upstream,
             provider=provider,
-            request_headers=request.headers,
             cache=cache,
         )
 
@@ -566,28 +646,18 @@ async def chat_completions(
     started = time.monotonic()
     # PR30: first-body-byte timing lands in ``timing`` (see _upstream_post).
     timing: dict[str, int] = {}
-    try:
-        result = await _upstream_post(
-            upstream=upstream,
-            path="/v1/chat/completions",
-            body=out,
-            claims=claims,
-            provider=provider,
-            request_headers=request.headers,
-            stream=False,
-            started=started,
-            timing=timing,
-        )
-    except asyncio.CancelledError:
-        await _emit_client_disconnected(
-            claims,
-            meter=True,
-            provider=provider,
-            latency_ms=int((time.monotonic() - started) * 1000),
-            message="client disconnected while awaiting upstream response",
-        )
-        raise
-    if isinstance(result, JSONResponse):
+    result = await _upstream_post(
+        request=request,
+        upstream=upstream,
+        path="/v1/chat/completions",
+        body=out,
+        claims=claims,
+        provider=provider,
+        stream=False,
+        started=started,
+        timing=timing,
+    )
+    if isinstance(result, Response):
         return result
     upstream_resp = result
     latency_ms = int((time.monotonic() - started) * 1000)
@@ -851,13 +921,13 @@ class _GuardedStreamingResponse(StreamingResponse):
 
 async def _passthrough(
     *,
+    request: Request,
     path: str,
     api: str,
     body: dict[str, Any],
     claims: CredClaims,
     upstream: httpx.AsyncClient,
     provider: ProviderName,
-    request_headers: Mapping[str, str] | None = None,
     meter: bool = True,
     cache: ResponseCache | None = None,
 ) -> Response:
@@ -878,8 +948,7 @@ async def _passthrough(
     mid-stream failures are terminal.
 
     ``provider`` is the request's resolved upstream provider (recorded on the
-    emitted events); ``request_headers`` are the inbound headers — protocol
-    headers the resolved provider honors (``anthropic-beta``/
+    emitted events); protocol headers the resolved provider honors (``anthropic-beta``/
     ``anthropic-version`` for ``anthropic``) are forwarded.
 
     ``cache`` (PR18) replays metered calls from the store on a key hit —
@@ -941,28 +1010,18 @@ async def _passthrough(
         cache_key = None
 
     started = time.monotonic()
-    try:
-        result = await _upstream_post(
-            upstream=upstream,
-            path=path,
-            body=body,
-            claims=claims,
-            provider=provider,
-            request_headers=request_headers,
-            stream=True,
-            started=started,
-            meter=meter,
-        )
-    except asyncio.CancelledError:
-        await _emit_client_disconnected(
-            claims,
-            meter=meter,
-            provider=provider,
-            latency_ms=int((time.monotonic() - started) * 1000),
-            message="client disconnected while awaiting upstream response",
-        )
-        raise
-    if isinstance(result, JSONResponse):
+    result = await _upstream_post(
+        request=request,
+        upstream=upstream,
+        path=path,
+        body=body,
+        claims=claims,
+        provider=provider,
+        stream=True,
+        started=started,
+        meter=meter,
+    )
+    if isinstance(result, Response):
         return result
     upstream_resp = result
 
@@ -1198,13 +1257,13 @@ async def anthropic_messages(
 ) -> Response:
     """Anthropic Messages API → the resolved upstream's /v1/messages."""
     return await _passthrough(
+        request=request,
         path="/v1/messages",
         api="anthropic",
         body=body,
         claims=claims,
         upstream=upstream,
         provider=provider,
-        request_headers=request.headers,
         cache=cache,
     )
 
@@ -1219,13 +1278,13 @@ async def anthropic_count_tokens(
 ) -> Response:
     """Token-count preflight — forwarded un-metered (not a generation call)."""
     return await _passthrough(
+        request=request,
         path="/v1/messages/count_tokens",
         api="anthropic",
         body=body,
         claims=claims,
         upstream=upstream,
         provider=provider,
-        request_headers=request.headers,
         meter=False,
     )
 
@@ -1241,13 +1300,13 @@ async def openai_responses(
 ) -> Response:
     """OpenAI Responses API → the resolved upstream's /v1/responses."""
     return await _passthrough(
+        request=request,
         path="/v1/responses",
         api="responses",
         body=body,
         claims=claims,
         upstream=upstream,
         provider=provider,
-        request_headers=request.headers,
         cache=cache,
     )
 
@@ -1296,6 +1355,7 @@ _PULL_ALLOWED_KEYS = ("name", "model")
 
 @router.post("/v1/models/pull")
 async def pull_model(
+    request: Request,
     body: Annotated[dict[str, Any], Body()],
     claims: Annotated[CredClaims, Depends(get_cred)],
     upstream: Annotated[httpx.AsyncClient, Depends(get_ollama_client)],
@@ -1346,6 +1406,7 @@ async def pull_model(
     pull = {k: body[k] for k in _PULL_ALLOWED_KEYS if k in body}
     pull["stream"] = True
     return await _passthrough(
+        request=request,
         path="/api/pull",
         api="openai",  # unused — meter=False
         body=pull,

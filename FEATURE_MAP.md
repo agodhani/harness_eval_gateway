@@ -192,11 +192,14 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
   since PR28, a `sandbox_max_tokens` per-cell claim metered against only
   that sandbox's own usage; emits `llm_request`/`llm_response`/`error`
   events carrying the resolved upstream provider — every metered call is
-  terminally accounted, so a client disconnect mid-stream or while the
-  upstream request is in flight still lands `llm_response` (partial /
-  `usage_estimated`) plus `error` `stage="client_disconnected"` under a
-  shielded cancel scope; upstream calls bound by
-  `UPSTREAM_TIMEOUT_SECONDS` (default 300). `/internal/events`
+  terminally accounted: disconnect before upstream returns cancels the
+  attempt/backoff and emits `error` `stage="client_disconnected"`;
+  disconnect mid-stream also records partial `llm_response` usage.
+  The shared retry deadline covers all attempts and backoff up to response
+  headers for streams (through the body for buffered calls). It is
+  (1 + `UPSTREAM_RETRY_ATTEMPTS`) × `UPSTREAM_TIMEOUT_SECONDS` plus total
+  retry backoff (915 seconds by default); expiry returns 504.
+  `/internal/events`
   (harness-event proxy, cred or ingest-token auth) + `/internal/done`
   (done_signal) for sandbox egress.
 - **Upstreams:** `UPSTREAM_PROVIDER` picks the default provider —
@@ -232,7 +235,7 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
 - **Verify:**
   - Unit: `tests/unit/gateway/` (creds, metering, proxy — hermetic; protocol
     pass-throughs + SSE usage normalization covered; stream retry + client-
-    abandonment terminal events + upstream timeout wiring covered),
+    abandonment during upstream wait and backoff + deadline expiry covered),
     `test_upstream_provider.py` (provider selection, key validation,
     PROVIDER_ROUTES resolution, `x-heg-provider` override, per-provider
     client base/headers, ollama-param stripping, anthropic protocol-header
