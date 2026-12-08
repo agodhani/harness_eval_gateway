@@ -78,7 +78,7 @@ def _data_text(contents: Any) -> list[str]:
 def surface_text_values(value: Any) -> list[str] | None:
     if isinstance(value, dict) and isinstance(value.get("root"), str):
         components = value.get("components")
-        if isinstance(components, list) and all(
+        if isinstance(components, list) and components and all(
             isinstance(entry, dict) and isinstance(entry.get("component"), dict)
             for entry in components
         ):

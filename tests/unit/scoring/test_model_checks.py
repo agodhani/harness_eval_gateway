@@ -191,6 +191,20 @@ def test_grounding_keeps_generic_json_with_non_a2ui_components():
     assert measure(check, output)[0] is True
 
 
+def test_grounding_keeps_generic_json_with_empty_components():
+    check = {
+        "check": "grounding",
+        "sources": {"facts": "The sky is blue."},
+        "required_claims": ["sky is blue"],
+    }
+    output = json.dumps({
+        "root": "category",
+        "components": [],
+        "summary": "The sky is blue. [facts]",
+    })
+    assert measure(check, output)[0] is True
+
+
 def test_reads_prompt_then_workspace_output_but_not_symlink_escape(tmp_path):
     output = tmp_path / "artifact"
     workspace = output / "workspace"
