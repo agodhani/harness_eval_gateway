@@ -161,6 +161,30 @@ def test_grounding_reads_a2ui_bound_string_data_not_data_keys():
     assert measure(check, output)[0] is True
 
 
+@pytest.mark.parametrize(
+    ("kind", "field", "text", "other_props"),
+    [
+        ("Image", "altText", "A blue sky", {"url": {"literalString": "[not-a-source]"}}),
+        ("AudioPlayer", "description", "A weather report", {"url": {"path": "/audio"}}),
+        ("DateTimeInput", "value", "2026-05-07", {"enableDate": True}),
+        ("Slider", "label", "Cloud coverage", {"value": {"literalNumber": 3}}),
+    ],
+)
+def test_grounding_reads_a2ui_display_fields(kind, field, text, other_props):
+    props = {**other_props, field: {"literalString": text}}
+    output = json.dumps({
+        "root": "root",
+        "components": [{"id": "root", "component": {kind: props}}],
+    })
+    check = {
+        "check": "grounding",
+        "sources": {"facts": text},
+        "required_claims": [text],
+        "require_citations": False,
+    }
+    assert measure(check, output)[0] is True
+
+
 def test_grounding_keeps_generic_json_with_non_a2ui_components():
     check = {"check": "grounding", "sources": {"facts": "The sky is blue."}}
     output = json.dumps({"root": "category", "components": ["The sky is blue. [facts]"]})

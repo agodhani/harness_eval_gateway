@@ -26,9 +26,13 @@ _REQUIRED = {
 
 _TEXT_PROPS = {
     "Text": ("text",),
+    "Image": ("altText",),
+    "AudioPlayer": ("description",),
     "CheckBox": ("label",),
     "TextField": ("label", "text"),
+    "DateTimeInput": ("value",),
     "MultipleChoice": ("label",),
+    "Slider": ("label",),
 }
 _OPERATIONS = {"surfaceUpdate", "beginRendering", "dataModelUpdate"}
 
