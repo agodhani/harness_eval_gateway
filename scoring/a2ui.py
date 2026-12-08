@@ -200,6 +200,21 @@ def validate_surface(text: str) -> str:
         for prop in _REQUIRED[kind]:
             if props.get(prop) is None:
                 raise ValueError(f"component {node_id!r} ({kind}) is missing {prop}")
+        if kind == "Button":
+            action = props["action"]
+            if not isinstance(action, dict) or not isinstance(action.get("name"), str):
+                raise ValueError("Button.action must include a string name")
+        elif kind == "MultipleChoice":
+            options = props["options"]
+            if not isinstance(options, list) or any(
+                not isinstance(option, dict)
+                or not isinstance(option.get("label"), dict)
+                or not isinstance(option.get("value"), str)
+                for option in options
+            ):
+                raise ValueError(
+                    "MultipleChoice.options must be a list of options with a label and string value"
+                )
         children = _children(kind, props)
         if any(not isinstance(child, str) or not child for child in children):
             raise ValueError(f"component {node_id!r} has a malformed child reference")

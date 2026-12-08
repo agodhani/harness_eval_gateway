@@ -78,7 +78,7 @@ _SCHEMA_LEAF_KEYS = frozenset(
 )
 
 
-def _multiple_of(validator, divisor: int | float, instance: Any, schema: dict):
+def _multiple_of(validator, divisor: float, instance: Any, schema: dict):
     if not validator.is_type(instance, "number"):
         return
     if Fraction(str(instance)) % Fraction(str(divisor)):

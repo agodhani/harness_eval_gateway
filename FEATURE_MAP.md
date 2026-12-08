@@ -2444,6 +2444,7 @@ checker roll-ups.
   or newline-delimited protocol messages, or a normalized `{root, components}`
   object). It checks known types, required properties, unique component IDs,
   resolvable child references, and a connected tree, not rendering or data bindings.
+  Button actions require a name, and each multiple-choice option needs a label and value.
 - **Grounding:** `grounding` uses named `sources`. It validates `[source-id]`
   references, literal double-quoted evidence (against the immediately following
   source ID if present) and optional literal `required_claims`. Set `judge: true`

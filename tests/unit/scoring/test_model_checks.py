@@ -259,3 +259,40 @@ def test_a2ui_structural_checks():
     assert "cycle" in measure(check, json.dumps(surface("root")))[1]
     assert "unknown A2UI" in measure(check, json.dumps(surface(leaf={"Heading": {}})))[1]
     assert "missing text" in measure(check, json.dumps(surface(leaf={"Text": {}})))[1]
+
+
+@pytest.mark.parametrize("action", [{}, {"name": 123}, {"name": "submit"}])
+def test_a2ui_button_requires_a_named_action(action):
+    output = json.dumps({
+        "root": "button",
+        "components": [
+            {"id": "button", "component": {"Button": {"child": "label", "action": action}}},
+            {"id": "label", "component": {"Text": {"text": {"literalString": "Submit"}}}},
+        ],
+    })
+    passed, detail = measure({"check": "a2ui"}, output)
+    assert passed is (action == {"name": "submit"})
+    if not passed:
+        assert "Button.action" in detail
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ([{"value": "red"}], False),
+        ([{"label": {"literalString": "Red"}}], False),
+        ([{"label": {"literalString": "Red"}, "value": 1}], False),
+        ({"label": {"literalString": "Red"}, "value": "red"}, False),
+        ([{"label": {"path": "/options/red"}, "value": "red"}], True),
+    ],
+)
+def test_a2ui_multiple_choice_requires_labeled_options_with_values(options, expected):
+    props = {"selections": {"path": "/selected"}, "options": options}
+    output = json.dumps({
+        "root": "choice",
+        "components": [{"id": "choice", "component": {"MultipleChoice": props}}],
+    })
+    passed, detail = measure({"check": "a2ui"}, output)
+    assert passed is expected
+    if not expected:
+        assert "MultipleChoice.options" in detail
