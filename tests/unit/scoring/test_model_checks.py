@@ -54,6 +54,17 @@ def test_output_and_style_checks(check, output, expected):
 
 
 @pytest.mark.parametrize(
+    ("number", "expected"), [("0.3", True), ("-0.3", True), ("0.31", False)]
+)
+def test_json_schema_multiple_of_uses_exact_decimals(number, expected):
+    check = {"check": "json_schema", "schema": {"properties": {"amount": {"multipleOf": 0.1}}}}
+    passed, detail = measure(check, '{"amount": ' + number + '}')
+    assert passed is expected
+    if not expected:
+        assert "multipleOf" in detail
+
+
+@pytest.mark.parametrize(
     "bad_check",
     [
         {"check": "regex", "pattern": "["},

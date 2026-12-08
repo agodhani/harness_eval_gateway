@@ -3,12 +3,14 @@
 import json
 import re
 from collections.abc import Iterator
+from fractions import Fraction
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import re2
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
+from jsonschema.exceptions import SchemaError, ValidationError
+from jsonschema.validators import extend
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 from scoring.a2ui import surface_text_values, validate_surface
@@ -74,6 +76,16 @@ _SCHEMA_LEAF_KEYS = frozenset(
         "description",
     }
 )
+
+
+def _multiple_of(validator, divisor: int | float, instance: Any, schema: dict):
+    if not validator.is_type(instance, "number"):
+        return
+    if Fraction(str(instance)) % Fraction(str(divisor)):
+        yield ValidationError(f"{instance!r} is not a multiple of {divisor!r}")
+
+
+_SchemaValidator = extend(Draft202012Validator, {"multipleOf": _multiple_of})
 
 
 def _schema_subset(node: Any, depth: int = 0) -> None:
@@ -388,7 +400,7 @@ def _measure(check: ModelCheck, text: str) -> tuple[bool, str]:
         except (ValueError, RecursionError):
             return False, "output is not a valid JSON document"
         if isinstance(check, JsonSchemaCheck):
-            problem = next(Draft202012Validator(check.schema_).iter_errors(value), None)
+            problem = next(_SchemaValidator(check.schema_).iter_errors(value), None)
             if problem is not None:
                 path = "/".join(map(str, problem.absolute_path))
                 return False, f"JSON Schema keyword {problem.validator} failed at /{path!r}"
