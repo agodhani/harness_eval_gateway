@@ -92,6 +92,70 @@ def test_grounding_checks_the_source_attached_to_a_quote():
     assert "required claim" in measure(check, "“The lake is clear.” [water]")[1]
 
 
+def test_grounding_reads_json_string_values_not_keys_or_delimiters():
+    check = {
+        "check": "grounding",
+        "sources": {"weather": "The sky is blue. The sky is green."},
+        "required_claims": ["sky is blue"],
+        "require_quotes": True,
+    }
+    value = {"[unknown]": [{"summary": '"The sky is blue." [weather]'}]}
+    assert measure(check, json.dumps(value))[0] is True
+    assert "no double-quoted evidence" in measure(
+        check, json.dumps({"summary": "The sky is blue. [weather]"})
+    )[1]
+    assert "required claim 1 is absent" in measure(
+        check, json.dumps({"sky is blue": '"The sky is green." [weather]'})
+    )[1]
+    assert "unknown source citation" in measure(
+        check, json.dumps({"summary": '"The sky is blue." [unknown]'})
+    )[1]
+
+
+@pytest.mark.parametrize("encoding", ["surface", "array", "ndjson"])
+def test_grounding_reads_a2ui_text_without_ids_or_bindings(encoding):
+    components = [
+        {"id": "[not-a-source]", "component": {
+            "Text": {"text": {"literalString": "The sky is blue. [weather]", "path": "/alias"}}
+        }}
+    ]
+    messages = [
+        {"surfaceUpdate": {"surfaceId": "[different-id]", "components": components}},
+        {"beginRendering": {"surfaceId": "[different-id]", "root": "[not-a-source]"}},
+    ]
+    output = {
+        "surface": json.dumps({"root": "[not-a-source]", "components": components}),
+        "array": json.dumps(messages),
+        "ndjson": "\n".join(map(json.dumps, messages)),
+    }[encoding]
+    check = {"check": "grounding", "sources": {"weather": "The sky is blue. /alias"}}
+    assert measure({**check, "required_claims": ["sky is blue"]}, output)[0] is True
+    assert "required claim 1 is absent" in measure(
+        {**check, "required_claims": ["/alias"]}, output
+    )[1]
+
+
+def test_grounding_reads_a2ui_bound_string_data_not_data_keys():
+    output = json.dumps({"dataModelUpdate": {
+        "surfaceId": "demo",
+        "contents": [{"key": "nested", "valueMap": [
+            {"key": "[not-a-source]", "valueString": "The sky is blue. [weather]"}
+        ]}],
+    }})
+    check = {
+        "check": "grounding",
+        "sources": {"weather": "The sky is blue."},
+        "required_claims": ["sky is blue"],
+    }
+    assert measure(check, output)[0] is True
+
+
+def test_grounding_keeps_generic_json_with_non_a2ui_components():
+    check = {"check": "grounding", "sources": {"facts": "The sky is blue."}}
+    output = json.dumps({"root": "category", "components": ["The sky is blue. [facts]"]})
+    assert measure(check, output)[0] is True
+
+
 def test_reads_prompt_then_workspace_output_but_not_symlink_escape(tmp_path):
     output = tmp_path / "artifact"
     workspace = output / "workspace"
@@ -108,6 +172,14 @@ def test_reads_prompt_then_workspace_output_but_not_symlink_escape(tmp_path):
     outside.write_text("different artifact")
     (workspace / "output.txt").symlink_to(outside)
     assert read_output(output) == (None, "output.txt not found")
+
+
+def test_read_output_ignores_symlink_loop_and_checks_workspace(tmp_path):
+    (tmp_path / "output.txt").symlink_to("output.txt")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "output.txt").write_text("workspace")
+    assert read_output(tmp_path) == ("workspace", "")
 
 
 def test_a2ui_structural_checks():

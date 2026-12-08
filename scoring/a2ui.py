@@ -24,6 +24,80 @@ _REQUIRED = {
     "MultipleChoice": ("selections", "options"),
 }
 
+_TEXT_PROPS = {
+    "Text": ("text",),
+    "CheckBox": ("label",),
+    "TextField": ("label", "text"),
+    "MultipleChoice": ("label",),
+}
+_OPERATIONS = {"surfaceUpdate", "beginRendering", "dataModelUpdate"}
+
+
+def _bound_text(value: Any) -> list[str]:
+    if isinstance(value, dict):
+        value = value.get("literalString")
+    return [value] if isinstance(value, str) else []
+
+
+def _component_text(entries: Any) -> list[str]:
+    values: list[str] = []
+    if not isinstance(entries, list):
+        return values
+    for entry in entries:
+        component = entry.get("component") if isinstance(entry, dict) else None
+        if not isinstance(component, dict):
+            continue
+        for kind, props in component.items():
+            if not isinstance(props, dict):
+                continue
+            for name in (*_TEXT_PROPS.get(kind, ()), "accessibilityLabel"):
+                values.extend(_bound_text(props.get(name)))
+            for group, name in (("tabItems", "title"), ("options", "label")):
+                items = props.get(group)
+                if isinstance(items, list):
+                    for item in items:
+                        if isinstance(item, dict):
+                            values.extend(_bound_text(item.get(name)))
+    return values
+
+
+def _data_text(contents: Any) -> list[str]:
+    values: list[str] = []
+    if isinstance(contents, list):
+        for item in contents:
+            if isinstance(item, dict):
+                values.extend(_bound_text(item.get("valueString")))
+                values.extend(_data_text(item.get("valueMap")))
+    return values
+
+
+def surface_text_values(value: Any) -> list[str] | None:
+    if isinstance(value, dict) and isinstance(value.get("root"), str):
+        components = value.get("components")
+        if isinstance(components, list) and all(
+            isinstance(entry, dict) and isinstance(entry.get("component"), dict)
+            for entry in components
+        ):
+            return _component_text(components)
+    messages = value if isinstance(value, list) else [value]
+    if not messages or not all(
+        isinstance(message, dict)
+        and len(message) == 1
+        and next(iter(message)) in _OPERATIONS
+        and isinstance(body := next(iter(message.values())), dict)
+        and isinstance(body.get("surfaceId"), str)
+        for message in messages
+    ):
+        return None
+    values = []
+    for message in messages:
+        operation, body = next(iter(message.items()))
+        if operation == "surfaceUpdate":
+            values.extend(_component_text(body.get("components")))
+        elif operation == "dataModelUpdate":
+            values.extend(_data_text(body.get("contents")))
+    return values
+
 
 def _parse(text: str) -> Any:
     def invalid_constant(value: str):
@@ -52,7 +126,7 @@ def _unpack(value: Any) -> tuple[str, list]:
             if not isinstance(message, dict) or len(message) != 1:
                 raise ValueError("each A2UI message must have exactly one operation")
             operation, body = next(iter(message.items()))
-            if operation not in {"surfaceUpdate", "beginRendering", "dataModelUpdate"}:
+            if operation not in _OPERATIONS:
                 raise ValueError("expected surfaceUpdate, beginRendering, or dataModelUpdate")
             if not isinstance(body, dict) or not isinstance(body.get("surfaceId"), str):
                 raise TypeError("A2UI operation is missing surfaceId")

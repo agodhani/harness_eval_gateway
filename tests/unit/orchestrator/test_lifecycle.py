@@ -11,6 +11,7 @@ import httpx
 from sqlalchemy import select
 
 from db.models import CheckerResult, Event, Rubric, Sandbox, Score
+from evaluator.grounding import judge_grounding
 from orchestrator.lifecycle import run_lifecycle
 from sandbox import seeds
 
@@ -721,6 +722,32 @@ async def test_model_checks_persist_pass_fail_and_grounding_before_rubric_judge(
         assert outcomes[2].detail == "Grounding judge: A claim is unsupported."
         assert session.get(type(run), run.id).status == "failed"
     assert len(requests) == 2
+
+
+async def test_grounding_judge_receives_only_a2ui_text(monkeypatch) -> None:
+    def chat(request):
+        payload = json.loads(request.content)
+        assert json.loads(payload["messages"][1]["content"]) == {
+            "output": "The sky is blue. [weather]",
+            "sources": {"weather": "The sky is blue."},
+        }
+        return httpx.Response(200, json={"choices": [{
+            "message": {"content": '{"passed": true, "reason": "Supported."}'},
+        }]})
+
+    requests = _patch_gateway(monkeypatch, chat)
+    passed, detail = await judge_grounding(
+        gateway_url="http://gateway",
+        cred="test",
+        model="judge",
+        output=json.dumps({"root": "id", "components": [{
+            "id": "id",
+            "component": {"Text": {"text": {"literalString": "The sky is blue. [weather]"}}},
+        }]}),
+        sources={"weather": "The sky is blue."},
+    )
+    assert (passed, detail) == (True, "Grounding judge: Supported.")
+    assert len(requests) == 1
 
 
 async def test_lifecycle_mixed_prompt_and_container(

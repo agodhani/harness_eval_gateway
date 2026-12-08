@@ -2449,6 +2449,8 @@ checker roll-ups.
   source ID if present) and optional literal `required_claims`. Set `judge: true`
   to have the run's primary evaluator additionally assess factual support via
   the gateway; the deterministic check alone does not establish semantic support.
+  For JSON it reads decoded string values, not keys or JSON delimiters; for
+  A2UI it reads display text and string data, not IDs, references, or bindings.
 - **Writing style:** `style` supports banned phrases, maximum sentence length
   and estimated passive sentences, minimum estimated Flesch reading ease, and
   formal/neutral tone heuristics for English prose.

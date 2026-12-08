@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -10,7 +11,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
-from scoring.a2ui import validate_surface
+from scoring.a2ui import surface_text_values, validate_surface
 from scoring.checkers import _resolve_jailed
 
 PREFIX = "model:"
@@ -207,7 +208,10 @@ def dump_checks(checks: list[ModelCheck]) -> list[dict[str, Any]]:
 
 def read_output(root: Path) -> tuple[str | None, str]:
     for rel in ("output.txt", "workspace/output.txt"):
-        path = _resolve_jailed(root, rel)
+        try:
+            path = _resolve_jailed(root, rel)
+        except RuntimeError:
+            continue
         if path is None or not path.is_file():
             continue
         try:
@@ -237,11 +241,43 @@ _CITATION = re.compile(r"\[([\w.-]{1,64})\]")
 _QUOTE = re.compile(r'(?:“([^”\n]+)”|"([^"\n]+)")(?:[^\S\n]*\[([\w.-]{1,64})\])?')
 
 
+def _json_text_values(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _json_text_values(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _json_text_values(item)
+
+
+def grounding_text_values(text: str) -> list[str]:
+    try:
+        value = _json(text)
+    except ValueError:
+        try:
+            messages = [_json(line) for line in text.split("\n") if line.strip()]
+        except ValueError:
+            return [text]
+        a2ui_values = surface_text_values(messages)
+        return [text] if a2ui_values is None else a2ui_values
+    a2ui_values = surface_text_values(value)
+    return list(_json_text_values(value)) if a2ui_values is None else a2ui_values
+
+
 def _grounding(check: GroundingCheck, text: str) -> tuple[bool, str]:
+    values = grounding_text_values(text)
+    normalized = [_normalize(value) for value in values]
+    if not any(normalized):
+        return False, "output contains no text evidence to ground"
     sources = {key: _normalize(value) for key, value in check.sources.items()}
-    normalized = _normalize(text)
-    quotes = list(_QUOTE.finditer(text))
-    citations = set(_CITATION.findall(_QUOTE.sub(lambda m: f"[{m[3]}]" if m[3] else "", text)))
+    quotes = [quote for value in values for quote in _QUOTE.finditer(value)]
+    citations = {
+        citation
+        for value in values
+        for citation in _CITATION.findall(_QUOTE.sub(lambda m: f"[{m[3]}]" if m[3] else "", value))
+    }
     for citation in sorted(citations - sources.keys()):
         return False, f"unknown source citation [{citation}]"
     if check.require_citations and not citations:
@@ -255,7 +291,7 @@ def _grounding(check: GroundingCheck, text: str) -> tuple[bool, str]:
             return False, f"quote {index} is not supported by its source context"
     for index, claim in enumerate(check.required_claims, 1):
         claim = _normalize(claim)
-        if not claim or claim not in normalized:
+        if not claim or not any(claim in value for value in normalized):
             return False, f"required claim {index} is absent from the output"
         if not any(claim in source for source in sources.values()):
             return False, f"required claim {index} is not present in the source context"

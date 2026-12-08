@@ -5,6 +5,8 @@ import json
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from scoring.model_checks import grounding_text_values
+
 
 class Verdict(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", str_strip_whitespace=True)
@@ -15,9 +17,11 @@ class Verdict(BaseModel):
 async def judge_grounding(
     *, gateway_url: str, cred: str, model: str, output: str, sources: dict[str, str]
 ) -> tuple[bool, str]:
-    evidence = json.dumps({"output": output, "sources": sources}, ensure_ascii=False)
+    values = grounding_text_values(output)
+    evidence = json.dumps({"output": "\n".join(values), "sources": sources}, ensure_ascii=False)
     if len(evidence) > 32_000:
         return False, "judge input exceeds the 32,000-character evidence limit"
+    evidence = evidence.encode("utf-8", errors="backslashreplace").decode("utf-8")
     try:
         async with httpx.AsyncClient(timeout=30) as client:
             response = await client.post(
