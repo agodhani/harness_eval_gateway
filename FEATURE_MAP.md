@@ -70,6 +70,11 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   - `web/e2e/smoke.spec.ts` checks that the landing Quickstart uses the
     Compose API, builds its sandbox images, and puts the required Linux
     bridge setup before pulling the model.
+  - Compose waits for the gateway listener before booting the API, so startup
+    recovery can dispatch pending rubric drafts. The smoke tests verify the
+    configured probe requests port 8080 at `/health`; with Docker, they also
+    check that the first API request reaches a delayed gateway.
+  - `DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5433/harness_eval alembic upgrade head` → all tables present
   - `uv run pytest` + `uv run ruff check .` green
   - `cd web && npm run lint && npm run build` green
   - `cd web && E2E_PORT=3100 npm run test:e2e` → smoke passes (3100 avoids
@@ -188,10 +193,10 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   since PR28, a `sandbox_max_tokens` per-cell claim metered against only
   that sandbox's own usage; emits `llm_request`/`llm_response`/`error`
   events carrying the resolved upstream provider — every metered call is
-  terminally accounted, so a client disconnect mid-stream or while the
-  upstream request is in flight still lands `llm_response` (partial /
-  `usage_estimated`) plus `error` `stage="client_disconnected"` under a
-  shielded cancel scope; upstream calls bound by
+  terminally accounted. Disconnecting from a buffered chat completion
+  cancels the in-flight upstream request and emits an
+  `error` with `stage="client_disconnected"`; a mid-stream disconnect
+  also records partial or estimated usage. Upstream calls are bound by
   `UPSTREAM_TIMEOUT_SECONDS` (default 300). `/internal/events`
   (harness-event proxy, cred or ingest-token auth) + `/internal/done`
   (done_signal) for sandbox egress.
@@ -364,7 +369,11 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   `response_format=json_object`, `EVAL_DIRECT_MAX_TOKENS` 4096,
   `EVAL_DIRECT_FALLBACK=0` disables) writes scores back and lands through
   the normal path with `eval_scored` `mode="direct_fallback"` (failures add
-  `fallback_detail` to `eval_scores_failed`).
+  `fallback_detail` to `eval_scores_failed`). Ollama fallbacks consume a
+  complete SSE stream so slow generation can outlast the gateway's idle
+  read timeout, and retry one API-to-gateway connection failure. After
+  `[DONE]`, a bounded drain preserves completed scores if the stream stalls
+  or fails to close cleanly.
   **Objective signals (PR6+PR7):** before staging, the candidate workspace
   is measured by the `scoring` package's signal collectors —
   `static_analysis` runs lizard (multi-language, parse-only, no code
@@ -438,11 +447,14 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   `api/routers/results.py` (`SandboxResult.analysis` + `.exec` +
   `.generated_tests`), `api/schemas.py` (AnalysisReport re-export)
 - **Verify:**
+  - `tests/unit/evaluator/test_evaluate.py` verifies that a streamed direct
+    fallback persists only rubric dimensions and the overall score.
   - Unit: `tests/unit/evaluator/` (`test_evaluate.py`, `test_scores.py`,
     `test_prompts.py`) — mocked runtime; staging, timeout salvage, malformed
     scores covered; `tests/unit/evaluator/test_judge_direct.py` — fake
     gateway client: request contract, 4xx response_format retry, bounded
-    prompt gather, error mapping; `tests/unit/evaluator/test_testgen.py` — fake gateway
+    prompt gather, error mapping, and bounded detail from drained HTTP
+    errors; `tests/unit/evaluator/test_testgen.py` — fake gateway
     client + fake exec runner: skip/error semantics, deterministic
     containment of bad output (fences/markers/syntax/no-test rejection),
     provenance layout, pass-rate metrics, cap knobs;
