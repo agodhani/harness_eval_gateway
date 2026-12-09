@@ -473,6 +473,43 @@ def test_submit_run_unknown_preset_ref_422s(api) -> None:
     assert "preset" in resp.text.lower()
 
 
+def test_model_checks_snapshot_preset_defaults_and_allow_run_override(api) -> None:
+    checks = [{"check": "contains", "name": "Greeting", "text": "hello"}]
+    created = api.client.post("/api/presets/checked", json={
+        "title": "Checked", "task_prompt": "Say hello.", "model_checks": checks,
+    })
+    assert created.status_code == 201, created.text
+    assert created.json()["model_checks"] == checks
+    body = _run_body(preset_ref="checked")
+    inherited = api.client.post("/api/runs", json=body)
+    assert inherited.status_code == 201, inherited.text
+    assert inherited.json()["config"]["model_checks"] == checks
+    disabled = api.client.post("/api/runs", json={**body, "model_checks": []})
+    assert disabled.status_code == 201, disabled.text
+    assert disabled.json()["config"]["model_checks"] == []
+
+    override = [{"check": "json", "name": "Valid JSON"}]
+    run = api.client.post("/api/runs", json={**body, "model_checks": override})
+    assert run.status_code == 201, run.text
+    assert run.json()["config"]["model_checks"] == override
+    bad = api.client.post("/api/runs", json={**body, "model_checks": [{"check": "style"}]})
+    assert bad.status_code == 422, bad.text
+    patch = api.client.patch("/api/presets/checked", json={"model_checks": override})
+    assert patch.json()["model_checks"] == override
+    assert patch.json()["revision"] == 2
+    old = api.client.get(f"/api/runs/{inherited.json()['id']}").json()
+    assert old["config"]["model_checks"] == checks
+
+
+def test_vendored_preset_can_declare_model_checks() -> None:
+    preset = preset_store.parse_preset_md(
+        '---\nslug: checked\ntitle: Checked\ncategory: writing\n'
+        'model_checks: [{"name": "Valid JSON", "check": "json"}]\n---\nWrite JSON.',
+        filename="checked.md",
+    )
+    assert [check.name for check in preset.model_checks] == ["Valid JSON"]
+
+
 def test_submit_run_no_preset_stays_freeform(api) -> None:
     data = api.client.post("/api/runs", json=_run_body()).json()
     assert data["preset_ref"] is None

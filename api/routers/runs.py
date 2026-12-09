@@ -54,6 +54,7 @@ from orchestrator import pacing, provision, runner, state_machine
 from orchestrator.matrix import participant_models, run_models, same_model_eval
 from orchestrator.rubric import RubricContent
 from sandbox import seeds
+from scoring.model_checks import dump_checks
 from skillpack_import.store import imported_root
 
 log = logging.getLogger(__name__)
@@ -372,6 +373,12 @@ def _persist_run(session: Session, body: RunCreate, warnings: list[str]) -> Run:
         task_prompt = preset.task_prompt
         preset_ref = preset.slug
         preset_revision = preset.revision
+
+    checks = body.model_checks if body.model_checks is not None else (
+        preset.model_checks if preset else []
+    )
+    if checks or body.model_checks is not None:
+        config["model_checks"] = dump_checks(checks)
 
     # PR23 — rubric-generation steering. An explicit ``rubric_template``
     # wins outright and must resolve (a typo 422s, not a silent freeform

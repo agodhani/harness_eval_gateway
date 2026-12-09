@@ -9,6 +9,8 @@
  * Base URL: NEXT_PUBLIC_API_URL env var, default http://localhost:8001.
  */
 
+import type { ModelCheck } from "./modelChecks";
+
 export const API_BASE: string =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
 
@@ -292,6 +294,7 @@ export interface RunCreate {
    * a divergent prompt must be sent WITHOUT the ref (the submit form's
    * "edit as custom copy" drops it). */
   preset_ref?: string | null;
+  model_checks?: ModelCheck[];
   model_name: string;
   /** PR14: ADDITIONAL participant models — matrix expands to
    * harness_configs × ([model_name] + models). Omit for single-model. */
@@ -317,6 +320,7 @@ export interface RunCreate {
 }
 
 export interface RunConfig {
+  model_checks?: ModelCheck[];
   harness_configs?: HarnessConfig[];
   /** PR14: effective participant-model set persisted at submit. */
   models?: string[];
@@ -599,6 +603,7 @@ export interface SandboxResult {
   /** PR26: deterministic suite checker outcomes (newest-wins per check) —
    * pass/fail/skipped/error beside judge scores; empty for non-suite runs. */
   checker_results?: CheckerResult[];
+  model_checks?: CheckerResult[];
   /** PR26: flat roll-up of checker_results — counts + pass rate + the
    * suite_pass score value (0–10). Null for non-suite runs. */
   suite?: SuiteSummary | null;
@@ -1875,6 +1880,7 @@ export interface TaskPreset {
    * explicit rubric_template is sent — `{"template": name}` | `{"hint": text}`
    * | inline `{"dimensions": [...]}`. */
   suggested_rubric?: SuggestedRubric | null;
+  model_checks?: ModelCheck[];
   created_at: string | null;
   updated_at: string | null;
   /** Library browse aggregates — runs whose preset_ref matches + the
@@ -1907,6 +1913,7 @@ export interface PresetCreate {
   suggested_adapter?: string | null;
   suggested_models?: string[] | null;
   suggested_rubric?: SuggestedRubric | null;
+  model_checks?: ModelCheck[];
 }
 
 /** PATCH /api/presets/{slug} — partial edit; bumps revision. */

@@ -55,6 +55,7 @@ from api.schemas import (
 from db.models import CheckerResult, Run, Sandbox, Score, SuiteRun
 from orchestrator import runner
 from orchestrator.matrix import sandbox_model
+from scoring.model_checks import PREFIX as MODEL_CHECK_PREFIX
 
 log = logging.getLogger(__name__)
 
@@ -399,6 +400,7 @@ def get_suite_run(suite_run_id: uuid.UUID, session: DbSession) -> SuiteRunResult
                 session.execute(
                     select(CheckerResult)
                     .where(CheckerResult.sandbox_id.in_(sandbox_ids))
+                    .where(~CheckerResult.check_type.startswith(MODEL_CHECK_PREFIX))
                     .order_by(CheckerResult.id)
                 )
                 .scalars()

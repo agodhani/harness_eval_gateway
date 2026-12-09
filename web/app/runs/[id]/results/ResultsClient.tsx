@@ -1433,6 +1433,34 @@ export default function ResultsClient({ runId }: { runId: string }) {
               )}
             </Card>
 
+            {sandboxes.some((sb) => sb.model_checks?.length) ? (
+              <Card title="Model grading checks" className="card--flush">
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr><th>Cell</th><th>Check</th><th>Result</th><th>Reason</th></tr>
+                    </thead>
+                    <tbody>
+                      {sandboxes.flatMap((sb) => (sb.model_checks ?? []).map((check, index) => (
+                        <tr key={`${sb.sandbox_id}-${index}`}>
+                          <td title={sb.sandbox_id}>
+                            {sb.name ?? shortId(sb.sandbox_id)}
+                            <div className="faint">{sb.model}</div>
+                          </td>
+                          <td>
+                            {typeof check.spec.name === "string" ? check.spec.name : check.check}
+                            <div className="faint"><code>{check.check}</code></div>
+                          </td>
+                          <td><Badge tone={check.passed ? "green" : "red"}>{check.passed ? "Pass" : "Fail"}</Badge></td>
+                          <td>{check.detail}</td>
+                        </tr>
+                      )))}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            ) : null}
+
             {sandboxes.some(
               (sb) => (sb.checker_results?.length ?? 0) > 0 || sb.suite,
             ) ? (

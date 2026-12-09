@@ -123,6 +123,7 @@ from sandbox.preview import (
 from sandbox.thumbnails import THUMB_FILENAME, THUMB_META_FILENAME
 from scoring.checkers import SUITE_PASS_DIMENSION, fold_dimension_name
 from scoring.exec import exec_summary_dict
+from scoring.model_checks import PREFIX as MODEL_CHECK_PREFIX
 from scoring.render import ANALYSIS_JSON_FILENAME
 
 router = APIRouter(tags=["results"])
@@ -326,6 +327,7 @@ class SandboxResult(BaseModel):
     # (check_type, spec), mirroring the score merge; empty for non-suite
     # runs and suites without ``check:`` blocks.
     checker_results: list[CheckerResultOut] = Field(default_factory=list)
+    model_checks: list[CheckerResultOut] = Field(default_factory=list)
     # PR26: flat roll-up of those rows — counts + pass rate (+ the
     # ``suite_pass`` score value). None for non-suite runs.
     suite: SuiteSummary | None = None
@@ -1064,7 +1066,11 @@ def get_run_results(
         else []
     )
     checker_by_sandbox: dict[UUID, dict[tuple[str, str], CheckerResult]] = {}
+    model_checks_by_sandbox: dict[UUID, dict[int, CheckerResult]] = {}
     for cr in checker_rows:
+        if cr.check_type.startswith(MODEL_CHECK_PREFIX):
+            model_checks_by_sandbox.setdefault(cr.sandbox_id, {})[cr.spec["index"]] = cr
+            continue
         key = (cr.check_type, json.dumps(cr.spec or {}, sort_keys=True))
         checker_by_sandbox.setdefault(cr.sandbox_id, {})[key] = cr
 
@@ -1218,6 +1224,17 @@ def get_run_results(
                         created_at=cr.created_at,
                     )
                     for cr in checker_by_sandbox.get(sb.id, {}).values()
+                ],
+                model_checks=[
+                    CheckerResultOut(
+                        check=cr.check_type.removeprefix(MODEL_CHECK_PREFIX),
+                        spec=cr.spec,
+                        status=cr.status,
+                        passed=cr.passed,
+                        detail=cr.detail,
+                        created_at=cr.created_at,
+                    )
+                    for _, cr in sorted(model_checks_by_sandbox.get(sb.id, {}).items())
                 ],
                 suite=(
                     SuiteSummary(**suite_block, suite_pass=suite_pass_score)
