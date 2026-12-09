@@ -10,6 +10,7 @@ no live Ollama/Postgres/api and no real sleeps.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import Callable
@@ -157,6 +158,101 @@ def _upstream_errors(emitted: list) -> list[dict[str, Any]]:
         for c in emitted
         if c["type"] == "error" and c["payload"].get("stage") == "upstream"
     ]
+
+
+async def _chat_asgi(*, stream: bool, disconnect: asyncio.Event) -> int:
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/chat/completions",
+        "query_string": b"",
+        "headers": [
+            (b"content-type", b"application/json"),
+            (b"authorization", f"Bearer {_cred()}".encode()),
+        ],
+    }
+    request_sent = False
+    statuses: list[int] = []
+
+    async def receive() -> dict[str, Any]:
+        nonlocal request_sent
+        if not request_sent:
+            request_sent = True
+            return {
+                "type": "http.request",
+                "body": json.dumps({**_CHAT_BODY, "stream": stream}).encode(),
+            }
+        await disconnect.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        if message["type"] == "http.response.start":
+            statuses.append(message["status"])
+
+    await asyncio.wait_for(app(scope, receive, send), timeout=1)
+    (status_code,) = statuses
+    return status_code
+
+
+@pytest.mark.parametrize("when", ["before_attempt", "backoff"])
+@pytest.mark.parametrize("stream", [False, True])
+async def test_disconnect_stops_upstream_attempts(
+    when: str, stream: bool, upstream: Any, emitted: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    disconnect = asyncio.Event()
+    monkeypatch.setattr(get_settings(), "UPSTREAM_RETRY_BACKOFF_SECONDS", 5)
+    upstream["handler"] = lambda _: httpx.Response(503, text="busy")
+    if when == "before_attempt":
+        disconnect.set()
+    else:
+        record = metering.emit_event
+
+        async def emit(claims, *, source, event_type, payload):
+            await record(claims, source=source, event_type=event_type, payload=payload)
+            if payload.get("stage") == "upstream_retry":
+                disconnect.set()
+
+        monkeypatch.setattr(metering, "emit_event", emit)
+
+    assert await _chat_asgi(stream=stream, disconnect=disconnect) == 499
+    assert len(upstream["seen"]) == (0 if when == "before_attempt" else 1)
+    assert [c["payload"].get("stage") for c in emitted if c["type"] == "error"] == (
+        ["client_disconnected"] if when == "before_attempt" else [
+            "upstream_retry", "client_disconnected"
+        ]
+    )
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_retry_deadline_cancels_and_closes_failed_attempt(
+    stream: bool, upstream: Any, emitted: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "UPSTREAM_RETRY_ATTEMPTS", 2)
+    monkeypatch.setattr(get_settings(), "UPSTREAM_TIMEOUT_SECONDS", 0.05)
+
+    closed = asyncio.Event()
+
+    class StalledBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"upstream busy"
+            await asyncio.Event().wait()
+
+        async def aclose(self) -> None:
+            await asyncio.sleep(0)
+            closed.set()
+
+    upstream["handler"] = _flaky(
+        [httpx.ConnectError("temporary"), httpx.Response(503, stream=StalledBody())]
+    )
+    assert await _chat_asgi(stream=stream, disconnect=asyncio.Event()) == 504
+    assert closed.is_set()
+    assert len(upstream["seen"]) == 2
+    assert len(_retry_events(emitted)) == 1
+    (error,) = _upstream_errors(emitted)
+    assert error["payload"]["message"] == "upstream retry deadline exceeded"
 
 
 # ---------------------------------------------------------------------------
