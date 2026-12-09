@@ -128,6 +128,8 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   (`RUBRIC_GEN_RETRIES`, default 2) cover transient upstream errors +
   validation failures (error fed back into the prompt), and lenient
   normalization coerces scalar `generated_by` + numeric-string fields.
+  Streamed draft retries bypass the gateway replay cache so an incomplete
+  cached stream cannot exhaust the retry budget.
   An unparseable final draft directs the user to update `RUBRIC_MODEL`
   when configured, or use a stronger run model and a separate participant
   pin in the API.
@@ -137,7 +139,9 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   `rubric_queued` checkpoint. The draft call's per-attempt HTTP timeout
   (`RUBRIC_GEN_TIMEOUT_SECONDS`, default 960) out-waits the gateway's
   worst-case upstream hold (~915s) so a congested draft can't abandon a
-  call its retry would then overlap.
+  call its retry would then overlap. Ollama drafts stream through the
+  gateway so generated chunks keep the upstream read timeout from
+  expiring during slow generation; incomplete streams retry.
 - **Per-cell budgets (PR28):** the monitor enforces the run spec's
   optional `sandbox_token_budget` (sandbox's own metered total) and
   `max_cost_usd` (its estimated spend at the layered price table —
@@ -169,6 +173,8 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
     `tests/unit/api/test_runs.py` (`test_approve_queues_behind_active_run`,
     `test_delete_queued_run_releases_slot`, `test_delete_inflight_run_409`,
     `test_delete_done_run_hard_deletes`)
+  - `test_rubric.py` checks that a queued draft starts after the preceding
+    draft's post-`[DONE]` drain times out.
   - Manual: submit → edit/approve rubric → sandboxes spawn → terminal states
     recorded correctly; approve a second run mid-flight → `queued` badge →
     promotes when the first finishes
@@ -373,7 +379,12 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   complete SSE stream so slow generation can outlast the gateway's idle
   read timeout, and retry one API-to-gateway connection failure. After
   `[DONE]`, a bounded drain preserves completed scores if the stream stalls
-  or fails to close cleanly.
+  or fails to close cleanly. The prompt names binary and
+  over-budget files without including their contents; the compact omission
+  list caps path count and shares the byte budget with source content.
+  It reports how many paths were unlisted. For seeded runs, additions and
+  changes in the artifact come before unchanged starter files, with
+  first-party paths ahead of dependencies within each group.
   **Objective signals (PR6+PR7):** before staging, the candidate workspace
   is measured by the `scoring` package's signal collectors —
   `static_analysis` runs lizard (multi-language, parse-only, no code
@@ -434,8 +445,22 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   zero-runnable-file output, and timeouts. A scores doc missing
   `overall` gets it synthesized from the dimension scores
   (scale-normalized to 0-10) + warning (`parse_scores_json`).
+  The monitor and both judge paths share one submission file check. Hidden
+  deliverables count; VCS internals, known Aider scaffolding and
+  evaluator-reserved files do not. A workspace without non-empty submission
+  files or a prompt cell without a non-blank reply is not sent to either judge.
+  On seeded workspace runs, only new or changed files count as deliverables.
+  `empty_workspace` is the monitor's snapshot flag and clean-exit warning
+  (seed-aware when the run's prepared seed is available).
+  `empty_submission` is the evaluator's preflight rejection, including
+  missing or blank prompt-cell output; it creates no judge scores and
+  does not retry the panel.
+  A non-empty submission missing a file named only in rubric prose is
+  still judged. The rubric has no machine-readable primary deliverable;
+  zero for that case is not enforced by preflight.
 - **Where:** `evaluator/` (`evaluate.py`, `sandbox_spec.py`, `scores.py`,
   `prompts.py`, `judge_direct.py` — direct-completion fallback,
+  `submission.py` — shared `submission_files` discovery and seed comparison,
   `testgen.py` — PR8 suite generation + exec orchestration),
   `scoring/` (`models.py` — analysis.json/API pydantic
   contract, `collectors.py` — SignalCollector protocol + registry,
@@ -451,7 +476,8 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
     fallback persists only rubric dimensions and the overall score.
   - Unit: `tests/unit/evaluator/` (`test_evaluate.py`, `test_scores.py`,
     `test_prompts.py`) — mocked runtime; staging, timeout salvage, malformed
-    scores covered; `tests/unit/evaluator/test_judge_direct.py` — fake
+    scores and missing/empty submissions covered;
+    `tests/unit/evaluator/test_judge_direct.py` — fake
     gateway client: request contract, 4xx response_format retry, bounded
     prompt gather, error mapping, and bounded detail from drained HTTP
     errors; `tests/unit/evaluator/test_testgen.py` — fake gateway
@@ -466,6 +492,9 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
     (incl. `test_target` mount/env), result file/sentinel parsing,
     timeout/missing-image paths; `tests/unit/sandbox/test_exec_runner.py`
     — in-image helpers (junit failed names, target staging, discovery)
+  - Direct fallback: `test_seeded_direct_fallback_prioritizes_patch_over_starter_files`
+    in `tests/unit/evaluator/test_evaluate.py` checks the outbound prompt
+    retains a vendored patch ahead of unchanged starter sources.
   - Exec integration: `tests/integration/test_exec_scoring.py`
     (`@pytest.mark.docker`) — real `heg-exec` container executes a trivial
     artifact: build ok, 2/2 tests pass, coverage measured, container
