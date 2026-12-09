@@ -9,6 +9,8 @@
  * Base URL: NEXT_PUBLIC_API_URL env var, default http://localhost:8001.
  */
 
+import type { ModelCheck } from "./modelChecks";
+
 export const API_BASE: string =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
 
@@ -108,24 +110,6 @@ export type EventType =
   | "error"
   | (string & {});
 
-export const EVENT_TYPES: readonly string[] = [
-  "llm_request",
-  "llm_response",
-  "tool_call",
-  "tool_result",
-  "shell_command",
-  "file_op",
-  "test_execution",
-  "checkpoint",
-  "skill_invocation",
-  "done_signal",
-  "run_started",
-  "terminal_state",
-  "context_compacted",
-  "miniloop_result",
-  "error",
-];
-
 /** Vendored skill packs under ./skillpacks (dirs only — README.md excluded).
  * Fallback for the submit form until GET /api/skillpacks responds — the API
  * list additionally carries user-imported packs. */
@@ -176,7 +160,7 @@ export function listHarnesses(): Promise<HarnessManifest[]> {
 }
 
 /** Canonical rubric dimensions the evaluator scores against. */
-export const CANONICAL_DIMENSIONS: readonly string[] = [
+const CANONICAL_DIMENSIONS: readonly string[] = [
   "functional_requirements",
   "acceptance_criteria",
   "code_quality",
@@ -310,6 +294,7 @@ export interface RunCreate {
    * a divergent prompt must be sent WITHOUT the ref (the submit form's
    * "edit as custom copy" drops it). */
   preset_ref?: string | null;
+  model_checks?: ModelCheck[];
   model_name: string;
   /** PR14: ADDITIONAL participant models — matrix expands to
    * harness_configs × ([model_name] + models). Omit for single-model. */
@@ -335,6 +320,7 @@ export interface RunCreate {
 }
 
 export interface RunConfig {
+  model_checks?: ModelCheck[];
   harness_configs?: HarnessConfig[];
   /** PR14: effective participant-model set persisted at submit. */
   models?: string[];
@@ -617,6 +603,7 @@ export interface SandboxResult {
   /** PR26: deterministic suite checker outcomes (newest-wins per check) —
    * pass/fail/skipped/error beside judge scores; empty for non-suite runs. */
   checker_results?: CheckerResult[];
+  model_checks?: CheckerResult[];
   /** PR26: flat roll-up of checker_results — counts + pass rate + the
    * suite_pass score value (0–10). Null for non-suite runs. */
   suite?: SuiteSummary | null;
@@ -867,10 +854,6 @@ export function listRuns(opts: ListRunsOptions = {}): Promise<RunSummary[]> {
 
 export function getRun(runId: string): Promise<RunOut> {
   return request<RunOut>(`/api/runs/${encodeURIComponent(runId)}`);
-}
-
-export function getRubric(runId: string): Promise<RubricOut> {
-  return request<RubricOut>(`/api/runs/${encodeURIComponent(runId)}/rubric`);
 }
 
 export function updateRubric(runId: string, content: RubricContent): Promise<RubricOut> {
@@ -1660,6 +1643,7 @@ export const PROVIDERS: readonly string[] = [
   "openrouter",
   "openai",
   "anthropic",
+  "bedrock",
 ];
 
 /** Live model catalog. `provider` forwards as the gateway's
@@ -1667,6 +1651,34 @@ export const PROVIDERS: readonly string[] = [
  * configured default upstream. */
 export function getModels(provider?: string): Promise<ModelsOut> {
   return request<ModelsOut>(`/api/models${qs({ provider })}`);
+}
+
+export interface BedrockConnection {
+  enabled: boolean;
+  region: string | null;
+}
+
+export interface BedrockCredentials {
+  region: string;
+  access_key_id: string;
+  secret_access_key: string;
+  session_token?: string;
+}
+
+export function getBedrockConnection(): Promise<BedrockConnection> {
+  return request<BedrockConnection>("/api/bedrock");
+}
+
+export function testBedrockConnection(credentials: BedrockCredentials): Promise<ModelInfo[]> {
+  return request<ModelInfo[]>("/api/bedrock/test", { method: "POST", body: JSON.stringify(credentials) });
+}
+
+export function saveBedrockConnection(credentials: BedrockCredentials): Promise<ModelInfo[]> {
+  return request<ModelInfo[]>("/api/bedrock", { method: "PUT", body: JSON.stringify(credentials) });
+}
+
+export function disconnectBedrock(): Promise<void> {
+  return request<void>("/api/bedrock", { method: "DELETE" });
 }
 
 /** One NDJSON progress line from `ollama pull` (status/digest/total/completed). */
@@ -1868,6 +1880,7 @@ export interface TaskPreset {
    * explicit rubric_template is sent — `{"template": name}` | `{"hint": text}`
    * | inline `{"dimensions": [...]}`. */
   suggested_rubric?: SuggestedRubric | null;
+  model_checks?: ModelCheck[];
   created_at: string | null;
   updated_at: string | null;
   /** Library browse aggregates — runs whose preset_ref matches + the
@@ -1900,6 +1913,7 @@ export interface PresetCreate {
   suggested_adapter?: string | null;
   suggested_models?: string[] | null;
   suggested_rubric?: SuggestedRubric | null;
+  model_checks?: ModelCheck[];
 }
 
 /** PATCH /api/presets/{slug} — partial edit; bumps revision. */
@@ -2245,34 +2259,12 @@ export interface PriceEntry {
   updated_at: string;
 }
 
-export interface PricesOut {
-  prices: PriceEntry[];
-  /** Static fallback layer under the user table. */
-  static: Record<string, ModelPrice>;
-  /** POST /api/prices/sync is meaningful only when openrouter is configured. */
-  sync_available: boolean;
-}
-
 export interface PriceUpsert {
   model_glob: string;
   input_per_mtok_usd: number;
   output_per_mtok_usd: number;
   cache_read_per_mtok_usd?: number | null;
   local?: boolean;
-}
-
-export interface PriceSyncOut {
-  synced: number;
-  added: number;
-  updated: number;
-  skipped_user: number;
-  skipped_unpriced: number;
-  remote_count: number;
-  prices: PriceEntry[];
-}
-
-export function getPrices(): Promise<PricesOut> {
-  return request<PricesOut>("/api/prices");
 }
 
 /** Upsert a user rate by `model_glob` — matching row keeps its
@@ -2282,18 +2274,6 @@ export function upsertPrice(body: PriceUpsert): Promise<PriceEntry> {
     method: "PUT",
     body: JSON.stringify(body),
   });
-}
-
-export function deletePrice(id: string): Promise<void> {
-  return request<void>(`/api/prices/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  });
-}
-
-/** Pull OpenRouter /models pricing into model_prices (via the gateway's
- * pass-through — the api never talks to providers directly). */
-export function syncPrices(): Promise<PriceSyncOut> {
-  return request<PriceSyncOut>("/api/prices/sync", { method: "POST" });
 }
 
 // ---------------------------------------------------------------------------
@@ -2697,12 +2677,5 @@ export function postPairVote(
   return request<PairwiseVoteOut>(
     `/api/runs/${encodeURIComponent(runId)}/pair/${encodeURIComponent(pairId)}/vote`,
     { method: "POST", body: JSON.stringify(body) },
-  );
-}
-
-/** Every recorded pairwise vote for the run, newest first. */
-export function listPairVotes(runId: string): Promise<PairwiseVoteOut[]> {
-  return request<PairwiseVoteOut[]>(
-    `/api/runs/${encodeURIComponent(runId)}/votes`,
   );
 }

@@ -53,6 +53,7 @@ from api.schemas import (
 from db.models import Run, Sandbox, Score, TaskPreset
 from evaluator.scores import OVERALL_DIMENSION
 from orchestrator.matrix import sandbox_model
+from scoring.model_checks import dump_checks
 
 router = APIRouter(prefix="/api/presets", tags=["presets"])
 
@@ -107,6 +108,7 @@ def _preset_out(
         suggested_adapter=preset.suggested_adapter,
         suggested_models=preset.suggested_models,
         suggested_rubric=preset.suggested_rubric,
+        model_checks=preset.model_checks,
         created_at=preset.created_at,
         updated_at=preset.updated_at,
         runs_count=runs_count,
@@ -402,6 +404,7 @@ async def create_preset(slug: str, body: PresetCreate, session: DbSession) -> Pr
             suggested_adapter=body.suggested_adapter or None,
             suggested_models=body.suggested_models or None,
             suggested_rubric=body.suggested_rubric or None,
+            model_checks=dump_checks(body.model_checks),
         )
         session.add(row)
         try:
@@ -456,6 +459,9 @@ async def update_preset(slug: str, body: PresetUpdate, session: DbSession) -> Pr
             if field_name in body.model_fields_set:
                 setattr(row, field_name, getattr(body, field_name) or None)
                 changed = True
+        if "model_checks" in body.model_fields_set:
+            row.model_checks = dump_checks(body.model_checks or [])
+            changed = True
         if changed:
             row.revision = (row.revision or 1) + 1
             session.commit()

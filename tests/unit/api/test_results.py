@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from api.deps import get_session_factory
 from api.routers import results as results_router
-from db.models import Artifact, Base, Event, Rubric, Run, Sandbox, Score
+from db.models import Artifact, Base, CheckerResult, Event, Rubric, Run, Sandbox, Score
 from orchestrator import lifecycle as lifecycle_mod
 from orchestrator import runner
 
@@ -2118,6 +2118,32 @@ def test_results_checker_source_and_eval_error(
     sb_b = _sandbox_result(body, fx["sb_b"])
     assert sb_b["eval_error"] is not None
     assert "judge-a" in sb_b["eval_error"]
+
+
+def test_results_keep_model_checks_separate_from_suite_rollups(
+    client: TestClient, session_factory, scored_run
+) -> None:
+    sid = scored_run["sb1"]
+    with session_factory() as session:
+        for kind, spec, status in (
+            ("output_grep", {"pattern": "abc"}, "pass"),
+            ("model:contains", {"name": "Answer", "index": 0}, "fail"),
+            ("model:contains", {"name": "Answer", "index": 0}, "pass"),
+        ):
+            session.add(CheckerResult(
+                run_id=scored_run["run_id"], sandbox_id=sid, check_type=kind,
+                spec=spec, status=status, passed=status == "pass", detail=f"{status} reason",
+            ))
+        session.commit()
+    body = client.get(f"/api/runs/{scored_run['run_id']}/results").json()
+    cell = _sandbox_result(body, sid)
+    assert cell["suite"]["total"] == 1
+    assert [r["check"] for r in cell["checker_results"]] == ["output_grep"]
+    [check] = cell["model_checks"]
+    assert check["check"] == "contains"
+    assert check["spec"]["name"] == "Answer"
+    assert check["passed"] is True
+    assert check["detail"] == "pass reason"
 
 
 def test_results_keep_human_override_outside_selected_rubric(

@@ -22,6 +22,8 @@ import {
   type TaskPreset,
 } from "@/lib/api";
 import { ErrorNote, InfoNote } from "@/components/ui";
+import { ModelChecksEditor } from "@/components/ModelChecksEditor";
+import { formatModelChecks, parseModelChecks } from "@/lib/modelChecks";
 
 interface Props {
   /** The task prompt being saved (create) — fixed for the dialog's life. */
@@ -29,6 +31,7 @@ interface Props {
   /** Edit mode — the existing USER preset being patched. */
   existing?: TaskPreset;
   initialTitle?: string;
+  initialChecks?: string;
   onClose: () => void;
   onSaved: (preset: TaskPreset) => void;
 }
@@ -37,6 +40,7 @@ export function SavePresetDialog({
   taskPrompt,
   existing,
   initialTitle,
+  initialChecks,
   onClose,
   onSaved,
 }: Props) {
@@ -55,6 +59,7 @@ export function SavePresetDialog({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [checks, setChecks] = useState(initialChecks ?? formatModelChecks(existing?.model_checks ?? []));
   const [collision, setCollision] = useState<{ attempted: string; suggested: string; source: string | null } | null>(null);
 
   const slugOk = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(slug.trim());
@@ -80,6 +85,7 @@ export function SavePresetDialog({
       .filter(Boolean)
       .slice(0, 8);
     try {
+      const model_checks = parseModelChecks(checks);
       const saved = editing
         ? await updatePreset(existing.slug, {
             title: title.trim(),
@@ -89,6 +95,7 @@ export function SavePresetDialog({
             tags: parsedTags,
             suggested_adapter: suggAdapter.trim() || null,
             suggested_models: parsedSuggModels.length ? parsedSuggModels : null,
+            model_checks,
           })
         : await createPreset(slug.trim().toLowerCase(), {
             title: title.trim(),
@@ -96,6 +103,7 @@ export function SavePresetDialog({
             description: description.trim(),
             category: category.trim(),
             tags: parsedTags,
+            model_checks,
           });
       onSaved(saved);
     } catch (err) {
@@ -108,7 +116,7 @@ export function SavePresetDialog({
         });
         setSlug(conflict.suggested_name ?? `${slug.trim()}-2`);
       } else {
-        setError(err instanceof ApiError ? err.detail : "Save failed.");
+        setError(err instanceof ApiError ? err.detail : err instanceof Error ? err.message : "Save failed.");
       }
       setBusy(false);
     }
@@ -277,6 +285,8 @@ export function SavePresetDialog({
               </div>
             </div>
           ) : null}
+
+          <ModelChecksEditor value={checks} onChange={setChecks} disabled={busy} />
 
           {editing ? (
             <InfoNote>

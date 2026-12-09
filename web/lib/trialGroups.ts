@@ -8,7 +8,7 @@
  * instead of N independent columns.
  */
 
-export const TRIAL_INDEX_KEY = "trial_index";
+const TRIAL_INDEX_KEY = "trial_index";
 
 /** Deterministic stringify with recursively sorted object keys — two
  * structurally equal configs always produce the same key regardless of
@@ -35,7 +35,7 @@ export function stableSerialize(value: unknown): string {
  * serialization, not byte-compatible, but equally deterministic for
  * grouping).
  */
-export function cellKey(
+function cellKey(
   harnessConfig: Record<string, unknown> | null | undefined,
 ): string {
   const entries = Object.entries(harnessConfig ?? {}).filter(

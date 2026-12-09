@@ -46,6 +46,10 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
 | F31 | Timeline compare-mode clock toggle (absolute wall clock vs per-cell relative t+0 — progress-rate comparison across staggered starts) | ✅ | `web/lib/timelineModes.ts`, `web/app/runs/[id]/timeline/{TimelineClient,EventRow,SplitTimeline}.tsx`, `web/components/RunConsoleLive.tsx`, `web/app/globals.css` (`.evc-ev__t`) | `web/lib/timelineModes.test.ts` |
 | F32 | Judge quality: panel scoring + human override + blind A/B votes (`evaluator_models` 1–3 judge panel, per-judge score rows merged to mean+spread, human-score override winning its cell, anonymized pair sessions + dimension votes feeding win/loss + judge-agreement roll-ups, same-model warning based on actual participant cells) | ✅ | `api/schemas.py`, `api/routers/{runs,results}.py`, `api/modelcheck.py`, `orchestrator/{lifecycle,matrix}.py`, `evaluator/evaluate.py`, `db/models.py` (`Score.judge_model/source/note`, `PairwiseVote`) + migration `c7a9e1b3d5f2`, `web/lib/{api,modelRows,resubmit}.ts`, `web/app/submit/page.tsx`, `web/app/runs/[id]/RunDetailClient.tsx`, `web/app/runs/[id]/results/{ResultsClient,PairReview}.tsx` | `tests/unit/api/test_runs.py`, `test_results.py`, `test_modelcheck.py`, `tests/unit/orchestrator/test_lifecycle.py`, `test_rescore.py`, `tests/unit/evaluator/test_evaluate.py`, `tests/unit/db/test_migrations.py`, `web/lib/{modelRows,resubmit}.test.ts` |
 
+AWS Bedrock: [workspace setup and usage](docs/bedrock.md) · `gateway/{bedrock,bedrock_connection}.py` · `api/routers/bedrock.py` · `web/app/bedrock/` · `tests/unit/gateway/test_bedrock.py`.
+Suite launcher: compatible Bedrock model suggestions in `web/app/suites/[slug]/SuiteDetailClient.tsx`, covered by `web/e2e/bedrock.spec.ts`.
+Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validates_only_adapters_used_by_tasks` · `tests/unit/api/test_suites.py::test_bedrock_suite_error_points_to_original_config_index`.
+
 ## Feature details
 
 ### F0 — Dev environment & scaffold ✅
@@ -199,11 +203,14 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
   since PR28, a `sandbox_max_tokens` per-cell claim metered against only
   that sandbox's own usage; emits `llm_request`/`llm_response`/`error`
   events carrying the resolved upstream provider — every metered call is
-  terminally accounted. Disconnecting from a buffered chat completion
-  cancels the in-flight upstream request and emits an
-  `error` with `stage="client_disconnected"`; a mid-stream disconnect
-  also records partial or estimated usage. Upstream calls are bound by
-  `UPSTREAM_TIMEOUT_SECONDS` (default 300). `/internal/events`
+  terminally accounted: disconnect before upstream returns cancels the
+  attempt/backoff and emits `error` `stage="client_disconnected"`;
+  disconnect mid-stream also records partial or estimated `llm_response` usage.
+  The shared retry deadline covers all attempts and backoff up to response
+  headers for streams (through the body for buffered calls). It is
+  (1 + `UPSTREAM_RETRY_ATTEMPTS`) × `UPSTREAM_TIMEOUT_SECONDS` plus total
+  retry backoff (915 seconds by default); expiry returns 504.
+  `/internal/events`
   (harness-event proxy, cred or ingest-token auth) + `/internal/done`
   (done_signal) for sandbox egress.
 - **Upstreams:** `UPSTREAM_PROVIDER` picks the default provider —
@@ -239,7 +246,7 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
 - **Verify:**
   - Unit: `tests/unit/gateway/` (creds, metering, proxy — hermetic; protocol
     pass-throughs + SSE usage normalization covered; stream retry + client-
-    abandonment terminal events + upstream timeout wiring covered),
+    abandonment during upstream wait and backoff + deadline expiry covered),
     `test_upstream_provider.py` (provider selection, key validation,
     PROVIDER_ROUTES resolution, `x-heg-provider` override, per-provider
     client base/headers, ollama-param stripping, anthropic protocol-header
@@ -2473,6 +2480,48 @@ gain headroom (or warn) instead of dying at a hard cap.
   before multi-domain evals — panel disagreement flags suspect cells,
   human override fixes them in place, blind votes give a judge-quality
   signal independent of the judge.
+
+### Model grading checks ✅
+
+Configure named pass/fail checks when submitting a run or saving/editing a task
+preset. A run snapshots preset defaults unless the submitter supplies a replacement
+list (an empty list disables them). Vendored presets can define a JSON array in
+the `model_checks` frontmatter field. The Results page shows every check's cell,
+verdict and reason alongside, but not included in, the rubric scores or suite
+checker roll-ups.
+
+- **Output criteria:** case-sensitive `contains` and `not_contains`, RE2
+  `regex` (no backreferences or lookaround), strict `json`, structural
+  `json_schema`, character `length`,
+  and Markdown `required_sections`. Schema checks support types, properties,
+  required keys, arrays, enum/const and numeric/size constraints; use a separate
+  regex check for patterns. References and other unsupported schema keywords
+  are rejected.
+- **A2UI:** `a2ui` checks one standard-catalog v0.8 component tree (JSON array
+  or newline-delimited protocol messages, or a normalized `{root, components}`
+  object). It checks known types, required properties, unique component IDs,
+  resolvable child references, and a connected tree, not rendering or data bindings.
+  Button actions require a name, and each multiple-choice option needs a label and value.
+- **Grounding:** `grounding` uses named `sources`. It validates `[source-id]`
+  references, literal double-quoted evidence (against the immediately following
+  source ID if present) and optional literal `required_claims`. Set `judge: true`
+  to have the run's primary evaluator additionally assess factual support via
+  the gateway; the deterministic check alone does not establish semantic support.
+  For JSON it reads decoded string values, not keys or JSON delimiters; for
+  A2UI it reads display text and string data, not IDs, references, or bindings.
+- **Writing style:** `style` supports banned phrases, maximum sentence length
+  and estimated passive sentences, minimum estimated Flesch reading ease, and
+  formal/neutral tone heuristics for English prose.
+
+Prompt cells are measured against their response at `output.txt`; container
+cells must write `output.txt` in the workspace. Missing or oversized (>256 KiB)
+output fails with an explanation. `POST /api/runs` and the preset endpoints
+accept `model_checks`; `GET /api/runs/{id}/results` exposes them separately
+as `sandboxes[].model_checks`. Implementation: `scoring/{model_checks,a2ui}.py`,
+`evaluator/grounding.py`, `orchestrator/lifecycle.py::_run_model_checks`, and
+`web/components/ModelChecksEditor.tsx`. Covered by
+`tests/unit/scoring/test_model_checks.py`, preset/results/lifecycle tests, and
+`web/lib/modelChecks.test.ts`.
 
 ## Implementation sequence
 

@@ -27,6 +27,7 @@ from fastapi import Body, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session, sessionmaker
 
 from db.session import make_engine, make_session_factory
+from gateway.bedrock import BedrockTransport
 from gateway.cache import ResponseCache
 from gateway.config import ProviderName, get_settings, require_provider
 from gateway.creds import CredClaims, CredError, verify_cred
@@ -239,6 +240,13 @@ async def get_upstream_client(
 ) -> AsyncIterator[httpx.AsyncClient]:
     """Per-request upstream client for the resolved provider."""
     settings = get_settings()
+    if provider == "bedrock":
+        async with httpx.AsyncClient(
+            base_url=settings.upstream_base_url_for(provider),
+            transport=BedrockTransport(get_session_factory(), settings.UPSTREAM_TIMEOUT_SECONDS),
+        ) as client:
+            yield client
+        return
     async with httpx.AsyncClient(
         base_url=settings.upstream_base_url_for(provider),
         headers=settings.upstream_headers_for(provider),

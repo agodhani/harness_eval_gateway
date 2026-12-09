@@ -605,8 +605,9 @@ def test_abandoned_stream_emits_terminal_events(
     assert err["usage"] == resp_payload["usage"]
 
 
+@pytest.mark.parametrize("cancel_task", [False, True])
 def test_disconnect_during_upstream_wait_emits_error(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, cancel_task: bool,
 ) -> None:
     """Client gives up while the gateway is still awaiting the upstream
     (headers / retry backoff): llm_request + a client_disconnected error —
@@ -615,6 +616,7 @@ def test_disconnect_during_upstream_wait_emits_error(
     _checkpointing_emit(monkeypatch, calls)
 
     send_started = asyncio.Event()
+    upstream_cancelled = asyncio.Event()
 
     class _HangingClient:
         """Upstream client whose send() never returns headers."""
@@ -628,7 +630,10 @@ def test_disconnect_during_upstream_wait_emits_error(
 
         async def send(self, request: httpx.Request, stream: bool = False) -> httpx.Response:
             send_started.set()
-            await asyncio.Event().wait()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                upstream_cancelled.set()
             raise AssertionError("unreachable — cancelled while waiting")
 
     async def _dep():
@@ -637,8 +642,16 @@ def test_disconnect_during_upstream_wait_emits_error(
     app.dependency_overrides[get_upstream_client] = _dep
     try:
         scope = _messages_scope(_cred())
+        request_sent = False
 
         async def receive() -> dict[str, Any]:
+            nonlocal request_sent
+            if request_sent:
+                if cancel_task:
+                    await asyncio.Event().wait()
+                await send_started.wait()
+                return {"type": "http.disconnect"}
+            request_sent = True
             return {
                 "type": "http.request",
                 "body": json.dumps({**_MESSAGES_BODY, "stream": True}).encode(),
@@ -651,13 +664,16 @@ def test_disconnect_during_upstream_wait_emits_error(
             sent.append(message)
 
         async def _drive() -> None:
-            task = asyncio.create_task(app(scope, receive, send))
-            await send_started.wait()
-            # The client's HTTP layer is gone — uvicorn cancels the request
-            # task mid-flight.
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+            async with asyncio.timeout(1):
+                task = asyncio.create_task(app(scope, receive, send))
+                if cancel_task:
+                    await send_started.wait()
+                    task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await task
+                else:
+                    await task
+                assert upstream_cancelled.is_set()
 
         asyncio.run(_drive())
     finally:

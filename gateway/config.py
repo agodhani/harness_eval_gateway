@@ -11,8 +11,10 @@ from typing import Any, Literal, cast, get_args
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from gateway.bedrock_connection import is_bedrock_model
+
 # Upstream providers the gateway can forward to.
-ProviderName = Literal["ollama", "openrouter", "openai", "anthropic"]
+ProviderName = Literal["ollama", "openrouter", "openai", "anthropic", "bedrock"]
 _PROVIDER_NAMES: frozenset[str] = frozenset(get_args(ProviderName))
 
 # Hosted providers → the settings field carrying their API key (`ollama`
@@ -197,6 +199,8 @@ class GatewaySettings(BaseSettings):
         exact ``qwen/qwen3-8b:free`` pins one id (exact strings keep
         working for names with slashes).
         """
+        if is_bedrock_model(model):
+            return "bedrock"
         if isinstance(model, str) and model:
             lowered = model.lower()
             namespaced = "/" in lowered
@@ -231,6 +235,8 @@ class GatewaySettings(BaseSettings):
         """
         if provider == "ollama":
             return self.OLLAMA_UPSTREAM_URL.rstrip("/")
+        if provider == "bedrock":
+            return "http://bedrock.internal"
         base = {
             "openrouter": self.OPENROUTER_BASE_URL,
             "openai": self.OPENAI_BASE_URL,

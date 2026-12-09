@@ -39,6 +39,14 @@ class Base(DeclarativeBase):
     pass
 
 
+class BedrockConnection(Base):
+    __tablename__ = "bedrock_connection"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    region: Mapped[str] = mapped_column(String(40))
+    ciphertext: Mapped[str] = mapped_column(Text)
+
+
 class Run(Base):
     """One submitted evaluation: task prompt + model + harness configs."""
 
@@ -260,6 +268,7 @@ class TaskPreset(Base):
     # ``{"dimensions": [...]}`` used directly as the basis. Submit applies
     # it only when no explicit ``rubric_template`` was submitted.
     suggested_rubric: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    model_checks: Mapped[list[Any] | None] = mapped_column(JSONType)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

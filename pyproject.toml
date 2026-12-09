@@ -3,10 +3,13 @@ name = "harness-eval-gateway"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-    "aiosqlite>=0.22.1",
     "alembic>=1.20.1",
+    "boto3>=1.44.16",
+    "cryptography>=50.0.2",
     "fastapi>=0.162.4",
+    "google-re2>=1.1,<2",
     "httpx>=0.28.1",
+    "jsonschema>=4.23,<5",
     "lizard>=1.24.3,<1.25.1",
     "psycopg[binary]>=3.3.8",
     "pydantic>=2.14.3",

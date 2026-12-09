@@ -19,6 +19,7 @@ const LINKS = [
   { href: "/runs", label: "Runs" },
   { href: "/compare", label: "Compare" },
   { href: "/leaderboard", label: "Leaderboard" },
+  { href: "/bedrock", label: "Bedrock" },
 ] as const;
 
 function HeaderNav() {

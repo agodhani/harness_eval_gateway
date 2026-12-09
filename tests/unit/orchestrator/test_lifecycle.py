@@ -10,7 +10,8 @@ from pathlib import Path
 import httpx
 from sqlalchemy import select
 
-from db.models import Event, Rubric, Sandbox, Score
+from db.models import CheckerResult, Event, Rubric, Sandbox, Score
+from evaluator.grounding import judge_grounding
 from orchestrator.lifecycle import run_lifecycle
 from sandbox import seeds
 
@@ -682,6 +683,71 @@ async def test_lifecycle_prompt_only_run(
         assert len(calls) == 3
         prompt_paths = sorted(c["prompt_output_path"] for c in calls)
         assert all(str(p).endswith("output.txt") for p in prompt_paths)
+
+
+async def test_model_checks_persist_pass_fail_and_grounding_before_rubric_judge(
+    session_factory, settings, artifact_root, monkeypatch
+) -> None:
+    def chat(request):
+        payload = json.loads(request.content)
+        if payload["messages"][0]["content"].startswith("Grade whether"):
+            assert json.loads(payload["messages"][1]["content"])["output"] == "cell output"
+            return httpx.Response(200, json={"choices": [{
+                "message": {"content": '{"passed": false, "reason": "A claim is unsupported."}'},
+            }]})
+        return _chat_ok()
+
+    requests = _patch_gateway(monkeypatch, chat)
+    cfg = run_config(harness_configs=[{"adapter": "prompt", "skill_packs": []}])
+    cfg["model_checks"] = [
+        {"name": "Text", "check": "contains", "text": "cell"},
+        {"name": "Format", "check": "json"},
+        {"name": "Claims", "check": "grounding", "sources": {"a": "evidence"},
+         "judge": True, "require_citations": False},
+    ]
+    run = make_run(session_factory, status="provisioning", config=cfg)
+    _approved_rubric(session_factory, run.id)
+    async def failing_evaluator(**kwargs):
+        raise RuntimeError("rubric unavailable")
+
+    await run_lifecycle(
+        run.id, session_factory=session_factory, runtime=FakeRuntime(artifact_root=artifact_root),
+        settings=settings, evaluator_fn=failing_evaluator,
+    )
+    with session_factory() as session:
+        outcomes = session.scalars(select(CheckerResult).order_by(CheckerResult.id)).all()
+        assert [(r.check_type, r.status) for r in outcomes] == [
+            ("model:contains", "pass"), ("model:json", "fail"), ("model:grounding", "fail"),
+        ]
+        assert outcomes[2].detail == "Grounding judge: A claim is unsupported."
+        assert session.get(type(run), run.id).status == "failed"
+    assert len(requests) == 2
+
+
+async def test_grounding_judge_receives_only_a2ui_text(monkeypatch) -> None:
+    def chat(request):
+        payload = json.loads(request.content)
+        assert json.loads(payload["messages"][1]["content"]) == {
+            "output": "The sky is blue. [weather]",
+            "sources": {"weather": "The sky is blue."},
+        }
+        return httpx.Response(200, json={"choices": [{
+            "message": {"content": '{"passed": true, "reason": "Supported."}'},
+        }]})
+
+    requests = _patch_gateway(monkeypatch, chat)
+    passed, detail = await judge_grounding(
+        gateway_url="http://gateway",
+        cred="test",
+        model="judge",
+        output=json.dumps({"root": "id", "components": [{
+            "id": "id",
+            "component": {"Text": {"text": {"literalString": "The sky is blue. [weather]"}}},
+        }]}),
+        sources={"weather": "The sky is blue."},
+    )
+    assert (passed, detail) == (True, "Grounding judge: Supported.")
+    assert len(requests) == 1
 
 
 async def test_lifecycle_mixed_prompt_and_container(
