@@ -592,7 +592,7 @@ async def chat_completions(
             claims=claims,
             upstream=upstream,
             provider=provider,
-            cache=cache,
+            cache=None if request.headers.get("cache-control") == "no-store" else cache,
         )
 
     # --- budget gate (before any upstream traffic) ---

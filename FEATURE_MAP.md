@@ -74,6 +74,11 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
   - `web/e2e/smoke.spec.ts` checks that the landing Quickstart uses the
     Compose API, builds its sandbox images, and puts the required Linux
     bridge setup before pulling the model.
+  - Compose waits for the gateway listener before booting the API, so startup
+    recovery can dispatch pending rubric drafts. The smoke tests verify the
+    configured probe requests port 8080 at `/health`; with Docker, they also
+    check that the first API request reaches a delayed gateway.
+  - `DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5433/harness_eval alembic upgrade head` → all tables present
   - `uv run pytest` + `uv run ruff check .` green
   - `cd web && npm run lint && npm run build` green
   - `cd web && E2E_PORT=3100 npm run test:e2e` → smoke passes (3100 avoids
@@ -127,6 +132,8 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
   (`RUBRIC_GEN_RETRIES`, default 2) cover transient upstream errors +
   validation failures (error fed back into the prompt), and lenient
   normalization coerces scalar `generated_by` + numeric-string fields.
+  Streamed draft retries bypass the gateway replay cache so an incomplete
+  cached stream cannot exhaust the retry budget.
   An unparseable final draft directs the user to update `RUBRIC_MODEL`
   when configured, or use a stronger run model and a separate participant
   pin in the API.
@@ -136,7 +143,9 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
   `rubric_queued` checkpoint. The draft call's per-attempt HTTP timeout
   (`RUBRIC_GEN_TIMEOUT_SECONDS`, default 960) out-waits the gateway's
   worst-case upstream hold (~915s) so a congested draft can't abandon a
-  call its retry would then overlap.
+  call its retry would then overlap. Ollama drafts stream through the
+  gateway so generated chunks keep the upstream read timeout from
+  expiring during slow generation; incomplete streams retry.
 - **Per-cell budgets (PR28):** the monitor enforces the run spec's
   optional `sandbox_token_budget` (sandbox's own metered total) and
   `max_cost_usd` (its estimated spend at the layered price table —
@@ -168,6 +177,8 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
     `tests/unit/api/test_runs.py` (`test_approve_queues_behind_active_run`,
     `test_delete_queued_run_releases_slot`, `test_delete_inflight_run_409`,
     `test_delete_done_run_hard_deletes`)
+  - `test_rubric.py` checks that a queued draft starts after the preceding
+    draft's post-`[DONE]` drain times out.
   - Manual: submit → edit/approve rubric → sandboxes spawn → terminal states
     recorded correctly; approve a second run mid-flight → `queued` badge →
     promotes when the first finishes
@@ -194,7 +205,7 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
   events carrying the resolved upstream provider — every metered call is
   terminally accounted: disconnect before upstream returns cancels the
   attempt/backoff and emits `error` `stage="client_disconnected"`;
-  disconnect mid-stream also records partial `llm_response` usage.
+  disconnect mid-stream also records partial or estimated `llm_response` usage.
   The shared retry deadline covers all attempts and backoff up to response
   headers for streams (through the body for buffered calls). It is
   (1 + `UPSTREAM_RETRY_ATTEMPTS`) × `UPSTREAM_TIMEOUT_SECONDS` plus total
@@ -371,7 +382,16 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
   `response_format=json_object`, `EVAL_DIRECT_MAX_TOKENS` 4096,
   `EVAL_DIRECT_FALLBACK=0` disables) writes scores back and lands through
   the normal path with `eval_scored` `mode="direct_fallback"` (failures add
-  `fallback_detail` to `eval_scores_failed`).
+  `fallback_detail` to `eval_scores_failed`). Ollama fallbacks consume a
+  complete SSE stream so slow generation can outlast the gateway's idle
+  read timeout, and retry one API-to-gateway connection failure. After
+  `[DONE]`, a bounded drain preserves completed scores if the stream stalls
+  or fails to close cleanly. The prompt names binary and
+  over-budget files without including their contents; the compact omission
+  list caps path count and shares the byte budget with source content.
+  It reports how many paths were unlisted. For seeded runs, additions and
+  changes in the artifact come before unchanged starter files, with
+  first-party paths ahead of dependencies within each group.
   **Objective signals (PR6+PR7):** before staging, the candidate workspace
   is measured by the `scoring` package's signal collectors —
   `static_analysis` runs lizard (multi-language, parse-only, no code
@@ -432,8 +452,22 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
   zero-runnable-file output, and timeouts. A scores doc missing
   `overall` gets it synthesized from the dimension scores
   (scale-normalized to 0-10) + warning (`parse_scores_json`).
+  The monitor and both judge paths share one submission file check. Hidden
+  deliverables count; VCS internals, known Aider scaffolding and
+  evaluator-reserved files do not. A workspace without non-empty submission
+  files or a prompt cell without a non-blank reply is not sent to either judge.
+  On seeded workspace runs, only new or changed files count as deliverables.
+  `empty_workspace` is the monitor's snapshot flag and clean-exit warning
+  (seed-aware when the run's prepared seed is available).
+  `empty_submission` is the evaluator's preflight rejection, including
+  missing or blank prompt-cell output; it creates no judge scores and
+  does not retry the panel.
+  A non-empty submission missing a file named only in rubric prose is
+  still judged. The rubric has no machine-readable primary deliverable;
+  zero for that case is not enforced by preflight.
 - **Where:** `evaluator/` (`evaluate.py`, `sandbox_spec.py`, `scores.py`,
   `prompts.py`, `judge_direct.py` — direct-completion fallback,
+  `submission.py` — shared `submission_files` discovery and seed comparison,
   `testgen.py` — PR8 suite generation + exec orchestration),
   `scoring/` (`models.py` — analysis.json/API pydantic
   contract, `collectors.py` — SignalCollector protocol + registry,
@@ -445,11 +479,15 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
   `api/routers/results.py` (`SandboxResult.analysis` + `.exec` +
   `.generated_tests`), `api/schemas.py` (AnalysisReport re-export)
 - **Verify:**
+  - `tests/unit/evaluator/test_evaluate.py` verifies that a streamed direct
+    fallback persists only rubric dimensions and the overall score.
   - Unit: `tests/unit/evaluator/` (`test_evaluate.py`, `test_scores.py`,
     `test_prompts.py`) — mocked runtime; staging, timeout salvage, malformed
-    scores covered; `tests/unit/evaluator/test_judge_direct.py` — fake
+    scores and missing/empty submissions covered;
+    `tests/unit/evaluator/test_judge_direct.py` — fake
     gateway client: request contract, 4xx response_format retry, bounded
-    prompt gather, error mapping; `tests/unit/evaluator/test_testgen.py` — fake gateway
+    prompt gather, error mapping, and bounded detail from drained HTTP
+    errors; `tests/unit/evaluator/test_testgen.py` — fake gateway
     client + fake exec runner: skip/error semantics, deterministic
     containment of bad output (fences/markers/syntax/no-test rejection),
     provenance layout, pass-rate metrics, cap knobs;
@@ -461,6 +499,9 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
     (incl. `test_target` mount/env), result file/sentinel parsing,
     timeout/missing-image paths; `tests/unit/sandbox/test_exec_runner.py`
     — in-image helpers (junit failed names, target staging, discovery)
+  - Direct fallback: `test_seeded_direct_fallback_prioritizes_patch_over_starter_files`
+    in `tests/unit/evaluator/test_evaluate.py` checks the outbound prompt
+    retains a vendored patch ahead of unchanged starter sources.
   - Exec integration: `tests/integration/test_exec_scoring.py`
     (`@pytest.mark.docker`) — real `heg-exec` container executes a trivial
     artifact: build ok, 2/2 tests pass, coverage measured, container

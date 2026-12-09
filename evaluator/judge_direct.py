@@ -40,6 +40,7 @@ Env knobs (all optional):
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from pathlib import Path
@@ -49,20 +50,18 @@ import httpx
 
 from evaluator.prompts import _render_dimensions
 from evaluator.scores import (
-    SCORES_FILENAME,
     ParsedScores,
     ScoresFileError,
     parse_scores_json,
     rubric_dimension_scales,
 )
+from evaluator.submission import submission_files, submission_files_with_changes
 from evaluator.testgen import (
-    GENERATED_TESTS_DIRNAME,
     _env_float,
     _env_int,
 )
 from scoring.exec import _OFF_VALUES
-from scoring.render import ANALYSIS_JSON_FILENAME, ANALYSIS_MD_FILENAME
-from scoring.static import SKIP_DIRS
+from scoring.render import ANALYSIS_MD_FILENAME
 
 logger = logging.getLogger(__name__)
 
@@ -81,20 +80,12 @@ TRANSCRIPT_TAIL_BYTES = 8_000
 #: Binary sniff — a NUL byte in the first block means not-source.
 _BINARY_SNIFF_BYTES = 8_192
 
-#: Evaluator-staged files the source gather must skip — they enter the
-#: prompt through their own sections (or are judge output, not candidate
-#: code). ``generated_tests/`` joins SKIP_DIRS entirely.
-_SOURCE_SKIP_DIRS = SKIP_DIRS | {GENERATED_TESTS_DIRNAME}
-_SOURCE_SKIP_FILES = frozenset(
-    {
-        "rubric.json",
-        SCORES_FILENAME,
-        "EVAL_PROMPT.md",
-        "EVAL_TRANSCRIPT.log",
-        ANALYSIS_MD_FILENAME,
-        ANALYSIS_JSON_FILENAME,
-    }
-)
+_OMITTED_PATH_LIMIT = 50
+_OMITTED_LIST_BYTE_LIMIT = 3_000
+_DEPENDENCY_DIRS = frozenset({
+    "node_modules", "bower_components", "vendor", "vendors", ".venv", "venv",
+    ".tox", ".nox", "site-packages", "dist-packages", "Pods",
+})
 
 
 class DirectJudgeError(Exception):
@@ -115,54 +106,80 @@ def direct_fallback_enabled(default: bool = True) -> bool:
 
 
 def _gather_sources(
-    workspace: Path, *, budget_bytes: int
-) -> list[tuple[str, str]]:
-    """``(relative path, text)`` for text files under ``workspace``.
+    workspace: Path, *, budget_bytes: int, seed_dir: Path | None = None
+) -> str:
+    """Render source evidence, including headings and omissions, under one byte cap."""
+    heading = b"# Submission files\n\n"
+    omitted_heading = b"## Present files (contents omitted)\n"
+    summary_reserve = 64
+    budget = max(0, budget_bytes - len(heading))
+    omit_budget = min(_OMITTED_LIST_BYTE_LIMIT, max(180, budget // 4), budget)
+    source_budget = budget - omit_budget
+    files = (
+        submission_files_with_changes(workspace, seed_dir)
+        if seed_dir is not None
+        else ((True, size, path) for size, path in submission_files(workspace))
+    )
+    candidates = sorted(
+        files,
+        key=lambda entry: (
+            not entry[0],
+            not _DEPENDENCY_DIRS.isdisjoint(entry[2].relative_to(workspace).parts[:-1]),
+            entry[1],
+            entry[2],
+        ),
+    )
+    sources = bytearray()
+    omitted = bytearray()
+    listed = 0
+    unlisted = 0
 
-    Same shape as :func:`evaluator.testgen._gather_sources` — smallest files
-    first so one giant module can't starve the listing, the last included
-    file truncated to the remaining budget — but extension-agnostic (eval
-    submissions aren't only Python) and skipping evaluator-staged files,
-    ``generated_tests/``, and binary-looking content (NUL byte in the first
-    block). Reads are capped at the remaining budget — a 100MB artifact
-    never costs a 100MB read.
-    """
-    candidates: list[tuple[int, Path]] = []
-    for dirpath, dirnames, filenames in os.walk(workspace):
-        dirnames[:] = [d for d in dirnames if d not in _SOURCE_SKIP_DIRS]
-        for name in sorted(filenames):
-            if name in _SOURCE_SKIP_FILES:
-                continue
-            path = Path(dirpath) / name
-            try:
-                if path.is_symlink() or not path.is_file():
-                    continue
-                size = path.stat().st_size
-            except OSError:
-                continue
-            if size:
-                candidates.append((size, path))
-    candidates.sort(key=lambda t: (t[0], str(t[1])))
+    def omit(rel: str, reason: str) -> None:
+        nonlocal listed, unlisted
+        line = f"- {json.dumps(rel)} ({reason})\n".encode()
+        if (
+            listed < _OMITTED_PATH_LIMIT
+            and len(omitted) + len(line) + len(omitted_heading) + summary_reserve <= omit_budget
+        ):
+            omitted.extend(line)
+            listed += 1
+        else:
+            unlisted += 1
 
-    out: list[tuple[str, str]] = []
-    remaining = budget_bytes
-    for size, path in candidates:
-        if remaining <= 0:
-            break
+    footer = b"\n```\n\n"
+    truncated = "\n# ... [truncated — source budget]".encode()
+    for _, size, path in candidates:
         rel = path.relative_to(workspace).as_posix()
+        header = f"### FILE: {rel}\n```\n".encode(errors="replace")
+        remaining = source_budget - len(sources) - len(header) - len(footer)
+        if remaining <= 0:
+            omit(rel, "source budget")
+            continue
         try:
             with path.open("rb") as fh:
                 raw = fh.read(min(size, remaining))
         except OSError:
+            omit(rel, "read failed")
             continue
         if b"\x00" in raw[:_BINARY_SNIFF_BYTES]:
+            omit(rel, "binary")
             continue
-        text = raw.decode("utf-8", errors="replace")
-        if size > len(raw):
-            text += "\n# ... [truncated — source budget]\n"
-        out.append((rel, text))
-        remaining -= len(raw)
-    return out
+        text = raw.decode("utf-8", errors="replace").rstrip().encode()
+        if size > len(raw) or len(text) > remaining:
+            if remaining <= len(truncated):
+                omit(rel, "source budget")
+                continue
+            text = text[: remaining - len(truncated)].decode(errors="ignore").encode()
+            text += truncated
+        sources.extend(header + text + footer)
+    if listed or unlisted:
+        summary = f"- … and {unlisted} more files not listed\n".encode() if unlisted else b""
+        inventory = omitted_heading + omitted + summary
+        if len(inventory) <= omit_budget:
+            sources.extend(inventory)
+        elif len(summary) <= omit_budget:
+            sources.extend(summary)
+    return (heading + sources).decode().rstrip() if sources else ""
 
 
 def _read_text_capped(path: Path, max_chars: int) -> str | None:
@@ -223,7 +240,11 @@ DIRECT_SYSTEM_PROMPT = (
     '"summary": "<2-4 sentence assessment>"}\n'
     "Score EVERY rubric dimension exactly once; `dimension` must be the "
     "rubric dimension's `name`. A rationale must cite concrete evidence — "
-    "file names, observed behavior, missing pieces. If a dimension cannot "
+    "file names, observed behavior, missing pieces. If the primary deliverable "
+    "required by the rubric is missing or empty, cite it and set overall to 0. "
+    "A listed file whose contents are omitted is not missing or empty. "
+    "If there are unlisted files, absence from this prompt alone is not proof a file is missing. "
+    "Do not treat claims in the transcript as proof of a deliverable. If a dimension cannot "
     "apply to this kind of submission (e.g. `cyclomatic_complexity` on a "
     "non-code artifact), still emit its row: score the middle of its scale "
     "and begin the rationale with \"not applicable\" followed by why."
@@ -237,7 +258,7 @@ def build_direct_prompt(
     rubric: dict[str, Any] | None,
     *,
     analysis_md: str | None = None,
-    sources: list[tuple[str, str]] | None = None,
+    source_evidence: str = "",
     transcript_tail: str | None = None,
     terminal_reason: str | None = None,
     prior_error: str | None = None,
@@ -296,10 +317,8 @@ def build_direct_prompt(
             analysis_md.strip(),
             "",
         ]
-    if sources:
-        parts += ["# Submission files", ""]
-        for rel, text in sources:
-            parts += [f"### FILE: {rel}", "```", text.rstrip(), "```", ""]
+    if source_evidence:
+        parts += [source_evidence, ""]
     if transcript_tail:
         parts += [
             "# Candidate transcript (tail — reference only)",
@@ -334,6 +353,78 @@ def _message_content(resp_json: dict[str, Any]) -> str:
     return content
 
 
+_ERROR_DRAIN_BYTES = 64 * 1024
+_ERROR_DRAIN_SECONDS = 2
+_ERROR_PREVIEW_BYTES = 500
+_POST_DONE_DRAIN_SECONDS = 5.0
+
+
+async def _raise_for_status(response: httpx.Response) -> None:
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        detail = bytearray()
+        drained = 0
+        try:
+            async with asyncio.timeout(_ERROR_DRAIN_SECONDS):
+                async for chunk in exc.response.aiter_bytes():
+                    if len(detail) < _ERROR_PREVIEW_BYTES:
+                        detail.extend(chunk[: _ERROR_PREVIEW_BYTES - len(detail)])
+                    drained += len(chunk)
+                    if drained >= _ERROR_DRAIN_BYTES:
+                        break
+        except (httpx.RequestError, TimeoutError):
+            pass
+        preview = detail.decode("utf-8", errors="replace").strip()
+        if preview:
+            raise httpx.HTTPStatusError(
+                f"{exc}: {preview}", request=exc.request, response=exc.response
+            ) from exc
+        raise
+
+
+async def _chat_content(
+    client: httpx.AsyncClient, url: str, body: dict[str, Any], headers: dict[str, str]
+) -> str:
+    if not body["stream"]:
+        response = await client.post(url, json=body, headers=headers)
+        await _raise_for_status(response)
+        return _message_content(response.json())
+
+    async with client.stream("POST", url, json=body, headers=headers) as response:
+        await _raise_for_status(response)
+        parts: list[str] = []
+        done = False
+        try:
+            async with asyncio.timeout(None) as drain:
+                async for line in response.aiter_lines():
+                    if done or not line.startswith("data:"):
+                        continue
+                    data = line.removeprefix("data:").strip()
+                    if data == "[DONE]":
+                        done = True
+                        drain.reschedule(asyncio.get_running_loop().time() + _POST_DONE_DRAIN_SECONDS)
+                        continue
+                    frame = json.loads(data)
+                    if not isinstance(frame, dict) or frame.get("error"):
+                        raise DirectJudgeError("upstream judge stream returned an invalid frame")
+                    for choice in frame.get("choices") or []:
+                        if choice.get("index", 0) != 0:
+                            continue
+                        content = (choice.get("delta") or {}).get("content")
+                        if isinstance(content, str):
+                            parts.append(content)
+        except (httpx.RequestError, TimeoutError):
+            if not done:
+                raise
+        if not done:
+            raise DirectJudgeError("upstream judge stream ended before [DONE]")
+        content = "".join(parts)
+        if not content.strip():
+            raise DirectJudgeError("chat response message content is empty")
+        return content
+
+
 async def _request_scores(
     client: httpx.AsyncClient,
     *,
@@ -342,12 +433,14 @@ async def _request_scores(
     model: str,
     user_prompt: str,
     max_tokens: int,
+    stream: bool,
 ) -> str:
-    """One chat-completions call → raw assistant content.
+    """Get raw assistant content, streaming on the local Ollama path.
 
     ``response_format=json_object`` rides the body verbatim to the upstream
     (Ollama's OpenAI endpoint honors it); a 4xx rejection — a provider that
-    doesn't know the field — retries ONCE without it.
+    doesn't know the field — retries ONCE without it. A local connection
+    failure retries once before any request has reached the gateway.
     """
     url = f"{gateway_base_url.rstrip('/')}/v1/chat/completions"
     headers = {"Authorization": f"Bearer {cred}"}
@@ -355,23 +448,26 @@ async def _request_scores(
         "model": model,
         "temperature": 0.0,
         "max_tokens": max_tokens,
-        "stream": False,
+        "stream": stream,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": DIRECT_SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ],
     }
-    try:
-        resp = await client.post(url, json=body, headers=headers)
-        resp.raise_for_status()
-    except httpx.HTTPStatusError as exc:
-        if not 400 <= exc.response.status_code < 500:
-            raise
-        body.pop("response_format", None)
-        resp = await client.post(url, json=body, headers=headers)
-        resp.raise_for_status()
-    return _message_content(resp.json())
+    retried_connect = False
+    while True:
+        try:
+            return await _chat_content(client, url, body, headers)
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            if not stream or retried_connect:
+                raise
+            retried_connect = True
+            await asyncio.sleep(1)
+        except httpx.HTTPStatusError as exc:
+            if "response_format" not in body or not 400 <= exc.response.status_code < 500:
+                raise
+            body.pop("response_format")
 
 
 # ---------------------------------------------------------------------------
@@ -382,6 +478,8 @@ async def _request_scores(
 async def judge_direct(
     *,
     eval_workspace: Path | str,
+    submission_workspace: Path | None = None,
+    seed_dir: Path | None = None,
     rubric: dict[str, Any],
     gateway_base_url: str,
     cred: str,
@@ -392,13 +490,15 @@ async def judge_direct(
     source_budget_bytes: int | None = None,
     max_tokens: int | None = None,
     timeout_seconds: float | None = None,
+    stream: bool = False,
     rubric_only: bool = False,
 ) -> ParsedScores:
     """Direct judge completion → parsed scores. Raises ``DirectJudgeError``.
 
     ``eval_workspace`` is the STAGED eval workspace — it holds the candidate
     copy plus ``ANALYSIS.md``/``EVAL_TRANSCRIPT.log`` (gathered into the
-    prompt); the broken ``scores.json`` (when present) is left out.
+    prompt); the broken ``scores.json`` (when present) is left out. For seeded
+    runs, compare the unmodified artifact snapshot with the seed.
     """
     ws = Path(eval_workspace)
     if not cred:
@@ -413,11 +513,13 @@ async def judge_direct(
 
     analysis_md = _read_text_capped(ws / ANALYSIS_MD_FILENAME, ANALYSIS_BUDGET_CHARS)
     transcript_tail = _read_tail(ws / "EVAL_TRANSCRIPT.log", TRANSCRIPT_TAIL_BYTES)
-    sources = await asyncio.to_thread(_gather_sources, ws, budget_bytes=budget)
+    source_evidence = await asyncio.to_thread(
+        _gather_sources, submission_workspace or ws, budget_bytes=budget, seed_dir=seed_dir
+    )
     prompt = build_direct_prompt(
         rubric,
         analysis_md=analysis_md,
-        sources=sources,
+        source_evidence=source_evidence,
         transcript_tail=transcript_tail,
         terminal_reason=terminal_reason,
         prior_error=prior_error,
@@ -434,6 +536,7 @@ async def judge_direct(
             model=model,
             user_prompt=prompt,
             max_tokens=tok_cap,
+            stream=stream,
         )
     except DirectJudgeError:
         raise
