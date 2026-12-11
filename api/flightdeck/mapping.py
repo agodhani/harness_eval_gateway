@@ -316,14 +316,80 @@ def _positional(words: list[str]) -> list[str]:
     return out
 
 
-def _shell_actions(event_id: int, command: str, exit_code: int | None) -> list[Action]:
-    """The command itself, plus the installs, egress and pushes inside it."""
-    actions = [Action(event_id, "shell.exec", command[:2000], exit_code=exit_code)]
-    for segment in _SEGMENT_SPLIT.split(command):
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+_SHELLS = {"sh", "bash", "zsh", "dash"}
+
+
+def _strip_heredocs(command: str) -> str:
+    """Drop heredoc bodies: they are file content, not commands."""
+    out: list[str] = []
+    pending: list[str] = []
+    for line in command.split("\n"):
+        if pending:
+            if line.strip() == pending[0]:
+                pending.pop(0)
+            continue
+        out.append(line)
+        pending = [match.group(2) for match in _HEREDOC.finditer(line)]
+    return "\n".join(out)
+
+
+def _split_unquoted(command: str) -> list[str]:
+    """Split on shell separators that are outside quotes."""
+    parts: list[str] = []
+    quote = ""
+    start = i = 0
+    while i < len(command):
+        char = command[i]
+        if quote:
+            if char == "\\" and quote == '"':
+                i += 1
+            elif char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char == "\\":
+            i += 1
+        else:
+            match = _SEGMENT_SPLIT.match(command, i)
+            if match:
+                parts.append(command[start:i])
+                start = i = match.end()
+                continue
+        i += 1
+    parts.append(command[start:])
+    return parts
+
+
+def _segments(command: str, depth: int = 0) -> list[list[str]]:
+    """Simple commands in a shell line, looking inside ``bash -lc '...'``."""
+    found: list[list[str]] = []
+    for segment in _split_unquoted(_strip_heredocs(command)):
         try:
             words = shlex.split(segment)
         except ValueError:
             words = segment.split()
+        head = words[0].rsplit("/", 1)[-1] if words else ""
+        script = next(
+            (
+                words[i + 1]
+                for i, word in enumerate(words[:-1])
+                if re.fullmatch(r"-[a-z]*c", word)
+            ),
+            None,
+        )
+        if head in _SHELLS and script is not None and depth < 2:
+            found.extend(_segments(script, depth + 1))
+        else:
+            found.append(words)
+    return found
+
+
+def _shell_actions(event_id: int, command: str, exit_code: int | None) -> list[Action]:
+    """The command itself, plus the installs, egress and pushes inside it."""
+    actions = [Action(event_id, "shell.exec", command[:2000], exit_code=exit_code)]
+    for words in _segments(command):
+        segment = " ".join(words)
         while words and ("=" in words[0] or words[0] in {"sudo", "env"}):
             words = words[1:]
         if not words:

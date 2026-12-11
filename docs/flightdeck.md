@@ -108,4 +108,7 @@ Flightdeck dispatching a task here and reading the scores back.
   a fresh run.
 - Flightdeck vendors are a fixed list, so harnesses other than Claude Code
   and Codex are recorded as `internal`.
+- Harnesses that report a command's outcome as a separate result event
+  (Claude Code, Pi) are replayed without an exit code, so an allowed action
+  is reported to Flightdeck as succeeded.
 - Costs use this product's price table; unpriced and local models report $0.
