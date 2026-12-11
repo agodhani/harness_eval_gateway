@@ -388,7 +388,12 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
 def _shell_actions(event_id: int, command: str, exit_code: int | None) -> list[Action]:
     """The command itself, plus the installs, egress and pushes inside it."""
     actions = [Action(event_id, "shell.exec", command[:2000], exit_code=exit_code)]
-    for words in _segments(command):
+    segments = _segments(command)
+    # One exit code covers the whole line: a failure cannot be pinned on any
+    # one of several commands, so those are replayed without an outcome.
+    if len(segments) > 1 and exit_code != 0:
+        exit_code = None
+    for words in segments:
         segment = " ".join(words)
         while words and ("=" in words[0] or words[0] in {"sudo", "env"}):
             words = words[1:]
