@@ -86,6 +86,23 @@ def test_span_ids_are_valid_and_stable():
     assert span_id(FD_RUN, sandbox, 1) != span_id(FD_RUN[:-1] + "0", sandbox, 1)
 
 
+def test_heredoc_bodies_are_not_actions_and_shell_wrappers_are_opened():
+    heredoc = _event(1, "shell_command", {
+        "command": "cat > notes.md <<'EOF'\npip install left-pad\nrm -rf /\nEOF\nrm old.txt"
+    })
+    wrapped = _event(2, "shell_command", {
+        "command": "/bin/bash -lc 'pip install requests && curl https://example.com/a'"
+    })
+    kinds = [(a.kind, a.target) for a in events_to_actions([heredoc, wrapped])]
+    assert kinds == [
+        ("shell.exec", heredoc.payload["command"]),
+        ("fs.delete", "old.txt"),
+        ("shell.exec", wrapped.payload["command"]),
+        ("pkg.install", "requests"),
+        ("net.egress", "https://example.com/a"),
+    ]
+
+
 def test_judge_phase_is_not_exported():
     later = TS + timedelta(seconds=5)
     rows = [
