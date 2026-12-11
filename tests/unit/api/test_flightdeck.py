@@ -121,6 +121,12 @@ def test_a_script_argument_named_c_is_not_shell_code():
     assert found == []
 
 
+def test_a_failed_line_does_not_fail_each_command_in_it():
+    event = _event(1, "shell_command", {"command": "bash -lc 'pip install requests && curl https://example.com/a'", "exit_code": 22})
+    found = [(a.kind, a.target, a.exit_code) for a in events_to_actions([event])][1:]
+    assert found == [('pkg.install', 'requests', None), ('net.egress', 'https://example.com/a', None)]
+
+
 def test_judge_phase_is_not_exported():
     later = TS + timedelta(seconds=5)
     rows = [
