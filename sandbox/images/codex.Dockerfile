@@ -3,8 +3,7 @@
 #
 # Runs `codex exec --json` inside the locked-down `heg-sandbox` network via
 # the python shim `adapters.codex` (writes $CODEX_HOME/config.toml pointing a
-# custom "heg" provider at the gateway's /v1/responses — see
-# docs/p25-harness-adapters.md). All model traffic must go through the AI
+# custom "heg" provider at the gateway's /v1/responses). All model traffic must go through the AI
 # gateway at http://gateway:8080 — there is no other egress.
 #
 # Env contract (set by orchestrator/provision.py via the adapter):

@@ -256,7 +256,7 @@ async def prepare_seed(
         seeds.prepare_run_seed,
         run.id,
         task_inputs,
-        seed_root=Path(runtime.state_dir).parent / "seeds",
+        seed_root=seeds.seed_root_for(runtime.state_dir),
         uploads=seeds.uploads_root(settings),
         git_runner=seeds.git_runner(
             float(

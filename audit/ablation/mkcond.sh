@@ -2,8 +2,8 @@
 # mkcond.sh <base-commit> <cond A|B|C> <out-branch>  -> orphan single-commit branch
 set -euo pipefail
 base=$1; cond=$2; out=$3
-repo=/home/ubuntu/repos/harness-eval-gateway
-wt=/home/ubuntu/eval/wt-$out
+repo=$(git rev-parse --show-toplevel)
+wt=$(mktemp -d)/wt-$out
 git -C $repo worktree add -q --detach $wt $base
 cd $wt
 case $cond in
@@ -17,7 +17,7 @@ out=[parts[0]]+[p for p in parts[1:] if p.split("\n",1)[0][3:].strip() in keep]
 open("AGENTS.md","w").write("".join(out))
 PY
    git rm -q -r FEATURE_MAP.md docs/*.md ;;
-C) cp /home/ubuntu/eval/AGENTS.min.md AGENTS.md
+C) cp "$repo/audit/ablation/AGENTS.min.md" AGENTS.md
    git rm -q -r FEATURE_MAP.md docs/*.md ;;
 esac
 git add -A

@@ -4,7 +4,7 @@ Every sandbox container joins the internal ``heg-sandbox`` bridge network
 (``docker network create --internal`` => no external egress). The only
 reachable service is the AI gateway, which ``ensure_network()`` attaches to
 that network with the DNS alias ``gateway`` — sandboxes reach it at
-``http://gateway:8080``. See AGENTS.md / FEATURE_MAP.md (F4).
+``http://gateway:8080``.
 
 Typical orchestrator flow::
 

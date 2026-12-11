@@ -60,6 +60,7 @@ from gateway.metering import (
     llm_usage_totals,
     tokens_used,
 )
+from sandbox import seeds
 from sandbox.runtime import SandboxRuntime
 
 from . import state_machine
@@ -527,7 +528,7 @@ async def finalize_sandbox(
             sb = _load_sandbox(session_factory, sandbox_id)
             seed_dir = None
             if sb is not None and (sb.harness_config or {}).get("seed_sha"):
-                seed_dir = Path(runtime.state_dir).parent / "seeds" / str(run_id) / "content"
+                seed_dir = seeds.run_seed_content_dir(runtime.state_dir, run_id)
             empty_workspace = await asyncio.to_thread(
                 _workspace_is_empty, Path(snapshot.workspace_dir), seed_dir
             )

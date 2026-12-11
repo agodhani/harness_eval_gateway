@@ -1,6 +1,6 @@
 """Rubric generation for runs (F2).
 
-Flow (docs/orchestrator-plan.md §2): ``POST /api/runs`` registers a background
+Flow: ``POST /api/runs`` registers a background
 task → :func:`draft_rubric` mints a run-level gateway cred (``sandbox_id=None``,
 ``max_tokens`` = tokens already spent + ``EVAL_TOKEN_BUDGET`` so drafting keeps
 its own allowance), calls

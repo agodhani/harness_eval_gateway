@@ -5,7 +5,7 @@
 # Runs `dsh --profile headless --json` inside the locked-down `heg-sandbox`
 # network via the python shim `adapters.deepseek` (writes a
 # $DSH_HOME/profiles/headless/cordis.patch.yml overlay pointing the deepseek
-# provider at the gateway — see docs/p25-harness-adapters.md). Model traffic
+# provider at the gateway). Model traffic
 # goes through DEEPSEEK_BASE_URL → the gateway's /v1/messages — no other
 # egress.
 #

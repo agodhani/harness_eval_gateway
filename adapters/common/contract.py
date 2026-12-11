@@ -3,7 +3,7 @@
 This module runs in the orchestrator/api process (never inside a sandbox —
 the sandbox side of the same mechanism is ``adapters/common/runner.py``).
 Each ``adapters/<name>/adapter.py`` delegates to these helpers so the adapter
-contract (AGENTS.md: ``image_spec`` / ``env`` / ``launch`` /
+contract (``image_spec`` / ``env`` / ``launch`` /
 ``translate_events`` / ``completion_signal``) stays uniform while only the
 CLI-specific bits (env var names, argv, event translation) differ.
 """

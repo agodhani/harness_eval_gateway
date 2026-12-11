@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import ast
 import re
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_DIRS = (
@@ -114,3 +117,41 @@ def test_markdown_links_to_repo_files_resolve() -> None:
             if not (doc.parent / target).exists():
                 broken.append(f"{doc.name} -> {target}")
     assert not broken, broken
+
+
+def test_source_does_not_point_at_missing_docs() -> None:
+    """A comment citing a deleted doc sends the reader (or agent) hunting."""
+    listing = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+    if listing.returncode != 0:
+        pytest.skip("not a git checkout")
+    tracked = listing.stdout.split("\0")
+    cited = re.compile(r"(?<![\w/.-])((?:docs/[\w-]+|FEATURE_MAP)\.md)\b")
+    skip = ("skillpacks/", "task_presets/", "tests/", "audit/", ".agents/", "uv.lock")
+    stale = []
+    for rel in tracked:
+        path = ROOT / rel
+        if not rel or rel.startswith(skip) or rel.endswith(".md") or not path.is_file():
+            continue
+        try:
+            text = path.read_text()
+        except UnicodeDecodeError:
+            continue
+        for target in set(cited.findall(text)):
+            if not (ROOT / target).exists() and not (path.parent / target).exists():
+                stale.append(f"{rel} -> {target}")
+    assert not stale, stale
+
+
+def test_seed_layout_is_derived_in_one_place() -> None:
+    """Callers that rebuilt ``<data>/seeds/<run>/content`` by hand drifted apart
+    (one path checked for an unchanged seed, another did not)."""
+    offenders = []
+    for rel, tree in _sources():
+        if rel == "sandbox/seeds.py":
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and node.value == "seeds":
+                offenders.append(f"{rel}:{node.lineno}")
+    assert not offenders, f"use sandbox.seeds.run_seed_content_dir: {offenders}"
