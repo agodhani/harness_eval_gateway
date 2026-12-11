@@ -430,6 +430,11 @@ def test_re_export_reuses_the_run_and_deduplicates_spans(bridge, session_factory
     third = bridge.client.post(url, json={"new_run": True, "replay_policy": False}).json()
     assert third["flightdeck_run_id"] != first["flightdeck_run_id"]
     assert third["policy"] is None
+
+    # Back on the first run: its stored verdicts are reused, not replayed again.
+    fourth = bridge.client.post(url, json={"flightdeck_run_id": first["flightdeck_run_id"]}).json()
+    assert fourth["policy"] == first["policy"]
+    assert len(bridge.fake.preflights) == 6
     assert third["spans"] == {"sent": 8, "accepted": 8, "duplicates": 0, "rejected": 0}
 
 

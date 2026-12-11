@@ -141,22 +141,28 @@ def _require_enabled(config: FlightdeckConfig) -> None:
         raise HTTPException(409, "Flightdeck is not configured (set FLIGHTDECK_URL).")
 
 
-def _latest_reports(db: Session, run_id: uuid.UUID) -> dict[uuid.UUID, ExportReport]:
+def _reports(db: Session, run_id: uuid.UUID) -> dict[uuid.UUID, list[ExportReport]]:
+    """Every stored export report per sandbox, oldest first."""
     rows = db.execute(
         select(Event)
         .where(Event.run_id == run_id, Event.type == "checkpoint", Event.sandbox_id.is_not(None))
         .order_by(Event.id)
     ).scalars()
-    reports: dict[uuid.UUID, ExportReport] = {}
+    reports: dict[uuid.UUID, list[ExportReport]] = {}
     for row in rows:
         payload = row.payload or {}
         if payload.get("stage") != EXPORT_STAGE:
             continue
         try:
-            reports[row.sandbox_id] = ExportReport.model_validate(payload.get("report"))
+            report = ExportReport.model_validate(payload.get("report"))
         except ValueError:
             continue
+        reports.setdefault(row.sandbox_id, []).append(report)
     return reports
+
+
+def _latest_reports(db: Session, run_id: uuid.UUID) -> dict[uuid.UUID, ExportReport]:
+    return {sandbox_id: found[-1] for sandbox_id, found in _reports(db, run_id).items()}
 
 
 def _cost_fn(book: PriceBook):
@@ -315,7 +321,8 @@ async def export_sandbox(
         ).scalars()
     )
     actions = events_to_actions(events) if body.replay_policy else []
-    previous = _latest_reports(db, sandbox.run_id).get(sandbox_id)
+    history = _reports(db, sandbox.run_id).get(sandbox_id, [])
+    previous = history[-1] if history else None
     flightdeck_run_id = body.flightdeck_run_id or (
         previous.flightdeck_run_id
         if previous and not body.ticket_id and not body.new_run
@@ -353,7 +360,16 @@ async def export_sandbox(
                     )
             assert flightdeck_run_id is not None
 
-            same_run = previous is not None and previous.flightdeck_run_id == flightdeck_run_id
+            # Policy already replayed on this destination, on any earlier export.
+            replayed = next(
+                (
+                    r.policy
+                    for r in reversed(history)
+                    if r.flightdeck_run_id == flightdeck_run_id and r.policy is not None
+                ),
+                None,
+            )
+            same_run = any(r.flightdeck_run_id == flightdeck_run_id for r in history)
             if not same_run:
                 try:
                     await client.submit_plan(flightdeck_run_id, _plan_steps(actions))
@@ -383,9 +399,9 @@ async def export_sandbox(
                 )
 
             policy = None
-            if same_run and previous.policy is not None:
+            if replayed is not None:
                 # Replaying twice would duplicate actions and approvals there.
-                policy = previous.policy
+                policy = replayed
             elif body.replay_policy:
                 policy = await _replay(client, flightdeck_run_id, actions, config.max_actions)
             trace_summary = None
