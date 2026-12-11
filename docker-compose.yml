@@ -84,6 +84,7 @@ services:
       FLIGHTDECK_AGENT_TOKEN: ${FLIGHTDECK_AGENT_TOKEN:-}
       FLIGHTDECK_DEMO: ${FLIGHTDECK_DEMO:-false}
       FLIGHTDECK_AGENT_ID: ${FLIGHTDECK_AGENT_ID:-}
+      FLIGHTDECK_MAX_ACTIONS: ${FLIGHTDECK_MAX_ACTIONS:-200}
       # Miniloop agent's per model-call timeout (seconds) — the control plane
       # injects this into each miniloop sandbox's agent env; it must exceed
       # the gateway's worst-case call hold ((1 + UPSTREAM_RETRY_ATTEMPTS) x
