@@ -380,7 +380,7 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
                 break
         if head in _SHELLS and script is not None and depth < 2:
             found.extend(_segments(script, depth + 1))
-        else:
+        elif words:
             found.append(words)
     return found
 

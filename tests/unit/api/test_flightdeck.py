@@ -127,6 +127,12 @@ def test_a_failed_line_does_not_fail_each_command_in_it():
     assert found == [('pkg.install', 'requests', None), ('net.egress', 'https://example.com/a', None)]
 
 
+def test_a_trailing_separator_keeps_the_exit_code():
+    event = _event(1, "shell_command", {"command": 'pip install requests;\n', "exit_code": 1})
+    found = [(a.kind, a.target, a.exit_code) for a in events_to_actions([event])][1:]
+    assert found == [('pkg.install', 'requests', 1)]
+
+
 def test_judge_phase_is_not_exported():
     later = TS + timedelta(seconds=5)
     rows = [
