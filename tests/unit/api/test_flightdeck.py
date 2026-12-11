@@ -145,6 +145,12 @@ def test_a_here_string_is_not_a_heredoc():
     assert found == [('fs.delete', 'old.txt', None)]
 
 
+def test_an_escaped_heredoc_delimiter_ends_the_body():
+    event = _event(1, "shell_command", {"command": 'cat > a <<\\EOF\nrm -rf /\nEOF\nrm old.txt'})
+    found = [(a.kind, a.target, a.exit_code) for a in events_to_actions([event])][1:]
+    assert found == [('fs.delete', 'old.txt', None)]
+
+
 def test_judge_phase_is_not_exported():
     later = TS + timedelta(seconds=5)
     rows = [

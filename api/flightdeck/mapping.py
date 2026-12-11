@@ -316,7 +316,7 @@ def _positional(words: list[str]) -> list[str]:
     return out
 
 
-_HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([^\s'\"<>|;&()]+)\1")
+_HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*\\?(['\"]?)([^\s'\"<>|;&()\\]+)\1")
 _SHELLS = {"sh", "bash", "zsh", "dash"}
 
 
