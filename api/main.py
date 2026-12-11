@@ -20,6 +20,7 @@ from api.routers import (
     analytics,
     bedrock,
     events,
+    flightdeck,
     harnesses,
     health,
     models,
@@ -63,6 +64,7 @@ def create_app() -> FastAPI:
     app.include_router(harnesses.router)
     app.include_router(models.router)
     app.include_router(bedrock.router)
+    app.include_router(flightdeck.router)
     app.include_router(events.router)
     app.include_router(runs.router)
     app.include_router(sandboxes.router)

@@ -2679,3 +2679,95 @@ export function postPairVote(
     { method: "POST", body: JSON.stringify(body) },
   );
 }
+
+// ---------------------------------------------------------------------------
+// Flightdeck bridge (optional — mirrors api/routers/flightdeck.py)
+// ---------------------------------------------------------------------------
+
+export interface FlightdeckStatus {
+  enabled: boolean;
+  mode: "disabled" | "demo" | "token";
+  url: string | null;
+  web_url: string | null;
+  reachable: boolean;
+  detail: string | null;
+}
+
+export interface FlightdeckFinding {
+  kind: string;
+  target: string;
+  effect: "deny" | "require_approval" | string;
+  rule_id: string;
+  reason: string;
+  approval_mode: string | null;
+}
+
+export interface FlightdeckPolicyReport {
+  replayed: number;
+  allow: number;
+  deny: number;
+  require_approval: number;
+  skipped: number;
+  compliance_pct: number | null;
+  taint: string | null;
+  findings: FlightdeckFinding[];
+}
+
+export interface FlightdeckTraceSummary {
+  modelCalls?: number;
+  toolCalls?: number;
+  toolErrors?: number;
+  compactions?: number;
+  tokensIn?: number;
+  tokensOut?: number;
+  cacheHitPct?: number;
+  costUsd?: number;
+  peakContextTokens?: number;
+}
+
+export interface FlightdeckExportReport {
+  sandbox_id: string;
+  flightdeck_run_id: string;
+  flightdeck_agent_id: string | null;
+  run_url: string | null;
+  mode: string;
+  exported_at: string;
+  spans: { sent: number; accepted: number; duplicates: number; rejected: number };
+  policy: FlightdeckPolicyReport | null;
+  trace_summary: FlightdeckTraceSummary | null;
+}
+
+export interface FlightdeckSandboxExport {
+  sandbox_id: string;
+  name: string | null;
+  adapter: string | null;
+  model: string;
+  status: string;
+  exportable: boolean;
+  report: FlightdeckExportReport | null;
+}
+
+export interface FlightdeckExportRequest {
+  flightdeck_run_id?: string;
+  new_run?: boolean;
+}
+
+export function getFlightdeckStatus(): Promise<FlightdeckStatus> {
+  return request<FlightdeckStatus>("/api/flightdeck");
+}
+
+export function getFlightdeckExports(
+  runId: string,
+): Promise<{ run_id: string; sandboxes: FlightdeckSandboxExport[] }> {
+  return request(`/api/flightdeck/runs/${runId}`);
+}
+
+export function exportSandboxToFlightdeck(
+  sandboxId: string,
+  body: FlightdeckExportRequest = {},
+): Promise<FlightdeckExportReport> {
+  return request<FlightdeckExportReport>(`/api/flightdeck/sandboxes/${sandboxId}/export`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}

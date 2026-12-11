@@ -208,6 +208,21 @@ class Settings(BaseSettings):
     THUMB_BUDGET_MS: int = 10_000
     THUMB_DESKTOP_BUDGET_MS: int = 20_000
 
+    # --- Flightdeck bridge (optional; empty FLIGHTDECK_URL = standalone) ---
+    # API origin of a Flightdeck server, e.g. http://localhost:3100.
+    FLIGHTDECK_URL: str = ""
+    # Flightdeck web origin for "open in Flightdeck" links (optional).
+    FLIGHTDECK_WEB_URL: str = ""
+    # Token mode (teams): an agent bearer token minted in Flightdeck; each
+    # export names the Flightdeck run that agent owns.
+    FLIGHTDECK_AGENT_TOKEN: str = ""
+    # Demo mode (individuals, `pnpm demo` Flightdeck only): the bridge signs
+    # in as the demo personas, dispatches a run and mints its own token.
+    FLIGHTDECK_DEMO: bool = False
+    FLIGHTDECK_AGENT_ID: str = ""
+    # Upper bound on actions replayed through policy preflight per export.
+    FLIGHTDECK_MAX_ACTIONS: int = 200
+
     LOG_LEVEL: str = "INFO"
 
 

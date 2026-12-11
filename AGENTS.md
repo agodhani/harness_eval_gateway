@@ -1195,6 +1195,14 @@ or tests change.
   and model discovery. Enable it only on a trusted deployment using the same
   `BEDROCK_ENCRYPTION_KEY` (Fernet) on the API and gateway, then connect the
   workspace from the Bedrock page. See [Bedrock setup](docs/bedrock.md).
+- Flightdeck bridge (optional, off unless `FLIGHTDECK_URL` is set):
+  `POST /api/flightdeck/sandboxes/{id}/export` sends a finished sandbox's
+  events to a Flightdeck run as telemetry spans and replays its actions
+  through Flightdeck's policy preflight; the report is an append-only
+  `checkpoint` (`stage: "flightdeck_export"`). Demo mode
+  (`FLIGHTDECK_DEMO=true`) drives a `pnpm demo` Flightdeck itself; token
+  mode needs `FLIGHTDECK_AGENT_TOKEN` and a Flightdeck run ID per export.
+  See [Flightdeck bridge](docs/flightdeck.md).
   `GET /api/models?provider=<name>` forwards that header on its minted
   service cred so the submit form's per-row provider picker browses each
   upstream's catalog (row provider is picker metadata only — `RunCreate`
