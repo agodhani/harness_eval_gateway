@@ -12,15 +12,19 @@ Committed before any replicate ran. Nothing below changes after the first run.
 
 `skillpacks/`, `task_presets/`, `rubric_templates/` are product data read by
 code and tests, so they stay in every condition; opens of them are still
-reported. Each replicate works on an orphan single-commit branch with an opaque
-name, so history, branch name and SHA carry no condition signal.
+reported. Each replicate gets its condition's tree as a `src.tar.gz` attachment
+(no git history, branch or SHA), extracts it to a fresh path, and runs in a
+session not scoped to this repo. Three pilots showed why: a session scoped to
+the repo gets the first 16 KB of the default branch's `AGENTS.md` injected
+whatever is checked out, which would leak A's text into B and C. A fourth
+pilot confirmed the tarball protocol injects only the extracted tree's file.
 
 ## Tasks
 
 Two real fixes from this repo's history, each replayed from the tree just
 before the fix: `tasks/T1.md` (commit 8480a18) and `tasks/T2.md` (87ee5f2).
 3 fresh sessions per condition per task = 18 runs. Every session gets the same
-prompt: the task text plus "commit when done; do not open a PR".
+prompt: setup steps, the task text, and "send the diff as `result.patch`; no PR".
 
 ## Score (0-20 per run)
 
