@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,7 +20,12 @@ from sqlalchemy import select
 
 from api.deps import get_db
 from api.flightdeck.client import FlightdeckConfig
-from api.flightdeck.mapping import events_to_actions, events_to_spans, span_id
+from api.flightdeck.mapping import (
+    events_to_actions,
+    events_to_spans,
+    participant_events,
+    span_id,
+)
 from api.main import app
 from api.routers.flightdeck import (
     EXPORT_STAGE,
@@ -37,7 +42,9 @@ TS = datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC)
 
 
 def _event(event_id: int, event_type: str, payload: dict) -> SimpleNamespace:
-    return SimpleNamespace(id=event_id, ts=TS, type=event_type, payload=payload)
+    return SimpleNamespace(
+        id=event_id, ts=TS, type=event_type, payload=payload, source="harness"
+    )
 
 
 EVENTS = [
@@ -71,10 +78,25 @@ EVENTS = [
 
 def test_span_ids_are_valid_and_stable():
     sandbox = uuid.uuid4()
-    assert SPAN_ID.match(span_id(sandbox, 1))
-    assert span_id(sandbox, 1) == span_id(sandbox, 1)
-    assert span_id(sandbox, 1) != span_id(sandbox, 2)
-    assert span_id(sandbox, 1) != span_id(uuid.uuid4(), 1)
+    assert SPAN_ID.match(span_id(FD_RUN, sandbox, 1))
+    assert span_id(FD_RUN, sandbox, 1) == span_id(FD_RUN, sandbox, 1)
+    assert span_id(FD_RUN, sandbox, 1) != span_id(FD_RUN, sandbox, 2)
+    assert span_id(FD_RUN, sandbox, 1) != span_id(FD_RUN, uuid.uuid4(), 1)
+    # Flightdeck deduplicates ids across runs.
+    assert span_id(FD_RUN, sandbox, 1) != span_id(FD_RUN[:-1] + "0", sandbox, 1)
+
+
+def test_judge_phase_is_not_exported():
+    later = TS + timedelta(seconds=5)
+    rows = [
+        SimpleNamespace(id=1, ts=TS, source="gateway", type="llm_response", payload={}),
+        SimpleNamespace(id=2, ts=later, source="evaluator", type="checkpoint", payload={}),
+        SimpleNamespace(id=3, ts=later, source="gateway", type="llm_response", payload={}),
+        SimpleNamespace(id=4, ts=later + timedelta(seconds=1), source="harness",
+                        type="shell_command", payload={"command": "ls"}),
+    ]
+    assert [e.id for e in participant_events(rows)] == [1]
+    assert [e.id for e in participant_events(rows[:1])] == [1]
 
 
 def test_events_become_flightdeck_spans():
@@ -315,6 +337,19 @@ def _seed(session_factory, *, status: str = "done") -> tuple[uuid.UUID, uuid.UUI
                     ts=TS,
                 )
             )
+        # Judge phase: must not reach Flightdeck.
+        for source, event_type in (("evaluator", "checkpoint"), ("gateway", "llm_response"),
+                                   ("harness", "shell_command")):
+            s.add(
+                Event(
+                    run_id=run.id,
+                    sandbox_id=sandbox.id,
+                    source=source,
+                    type=event_type,
+                    payload={"stage": "eval_started", "command": "cat /artifact/secret"},
+                    ts=TS + timedelta(seconds=30),
+                )
+            )
         s.commit()
         return run.id, sandbox.id
 
@@ -373,7 +408,7 @@ def test_demo_export_sends_trace_and_replays_policy(bridge, session_factory):
         stored = s.execute(
             select(Event).where(Event.sandbox_id == sandbox_id, Event.type == "checkpoint")
         ).scalars().all()
-    assert [e.payload["stage"] for e in stored] == [EXPORT_STAGE]
+    assert [e.payload["stage"] for e in stored] == ["eval_started", EXPORT_STAGE]
 
     listing = bridge.client.get(f"/api/flightdeck/runs/{run_id}").json()
     [entry] = listing["sandboxes"]
@@ -394,7 +429,8 @@ def test_re_export_reuses_the_run_and_deduplicates_spans(bridge, session_factory
 
     third = bridge.client.post(url, json={"new_run": True, "replay_policy": False}).json()
     assert third["flightdeck_run_id"] != first["flightdeck_run_id"]
-    assert third["policy"] is None and third["spans"]["duplicates"] == 8
+    assert third["policy"] is None
+    assert third["spans"] == {"sent": 8, "accepted": 8, "duplicates": 0, "rejected": 0}
 
 
 def test_demo_export_skips_claimed_tickets(bridge, session_factory):

@@ -44,6 +44,18 @@ export default function FlightdeckClient({ runId }: { runId: string }) {
     };
   }, [runId]);
 
+  // Running sandboxes become sendable when they finish, without a reload.
+  const waiting = sandboxes?.some((sandbox) => !sandbox.exportable) ?? false;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => {
+      getFlightdeckExports(runId)
+        .then((exports) => setSandboxes(exports.sandboxes))
+        .catch(() => {});
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [waiting, runId]);
+
   async function send(sandbox: FlightdeckSandboxExport, newRun: boolean) {
     setBusy(sandbox.sandbox_id);
     setError("");
@@ -94,8 +106,8 @@ export default function FlightdeckClient({ runId }: { runId: string }) {
       )}
       {status?.enabled && !status.reachable && (
         <WarnNote>
-          Flightdeck at <span className="mono">{status.url}</span> is not reachable.
-          {status.detail ? ` ${status.detail}` : ""}
+          Flightdeck at <span className="mono">{status.url}</span> is not reachable. Check that
+          it is running, then reload.
         </WarnNote>
       )}
       {status?.enabled && status.reachable && status.detail && <WarnNote>{status.detail}</WarnNote>}
