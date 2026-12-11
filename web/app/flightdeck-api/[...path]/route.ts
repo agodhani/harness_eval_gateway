@@ -13,6 +13,8 @@ const DROP_REQUEST = new Set([
   "origin",
   "connection",
   "content-length",
+  // Node's fetch refuses to send Expect; this handler has already answered it.
+  "expect",
   "accept-encoding",
   "transfer-encoding",
   "keep-alive",
@@ -59,10 +61,13 @@ async function proxy(request: Request, ctx: Ctx): Promise<Response> {
   const hasBody = !["GET", "HEAD"].includes(request.method);
   let upstream: Response;
   try {
-    upstream = await fetch(target, {
+    upstream = await fetch(target, <RequestInit & { duplex: "half" }>{
       method: request.method,
       headers,
-      body: hasBody ? await request.arrayBuffer() : undefined,
+      // Streamed, not buffered: an oversized upload must not sit in this
+      // process's memory while Flightdeck decides to reject it.
+      body: hasBody ? request.body : undefined,
+      duplex: "half",
       redirect: "manual",
       cache: "no-store",
       signal: request.signal,
