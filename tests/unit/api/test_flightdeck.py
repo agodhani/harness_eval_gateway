@@ -115,6 +115,12 @@ def test_redirection_is_not_part_of_the_egress_target():
     assert found == [('net.egress', 'https://example.com/path', None)]
 
 
+def test_a_script_argument_named_c_is_not_shell_code():
+    event = _event(1, "shell_command", {"command": "bash show.sh -c 'rm -rf build'"})
+    found = [(a.kind, a.target, a.exit_code) for a in events_to_actions([event])][1:]
+    assert found == []
+
+
 def test_judge_phase_is_not_exported():
     later = TS + timedelta(seconds=5)
     rows = [

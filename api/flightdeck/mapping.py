@@ -370,14 +370,14 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
         except ValueError:
             words = segment.split()
         head = words[0].rsplit("/", 1)[-1] if words else ""
-        script = next(
-            (
-                words[i + 1]
-                for i, word in enumerate(words[:-1])
-                if re.fullmatch(r"-[a-z]*c", word)
-            ),
-            None,
-        )
+        script = None
+        # Only the shell's own flags, before its first operand, name a script.
+        for i, word in enumerate(words[1:-1], start=1):
+            if not word.startswith("-"):
+                break
+            if re.fullmatch(r"-[a-z]*c", word):
+                script = words[i + 1]
+                break
         if head in _SHELLS and script is not None and depth < 2:
             found.extend(_segments(script, depth + 1))
         else:
