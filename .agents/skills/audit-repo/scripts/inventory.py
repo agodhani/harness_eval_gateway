@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """List agent-facing text in a repo with byte sizes, per file and per section.
 
-Usage: inventory.py [repo_root] [--sections FILE ...] [--json]
+Usage: inventory.py [repo_root] [--sections FILE ...] [--data DIR ...] [--json]
+
+--data names directories of text the product reads as data (task presets,
+prompt templates); they are counted as vendored, not as docs to prune.
+Symlinks and paths outside the checkout are never read.
 """
 
 from __future__ import annotations
@@ -31,9 +35,11 @@ def tracked(root: Path) -> list[str]:
     return [p for p in out.decode().split("\0") if p]
 
 
-def kind_of(path: str) -> str | None:
+def kind_of(path: str, data: tuple[str, ...] = ()) -> str | None:
     if not TEXT.search(path) and "/skills/" not in path:
         return None
+    if any(path == d or path.startswith(d + "/") for d in data):
+        return "vendored"
     for kind, pattern in KINDS:
         if re.search(pattern, path):
             return kind
@@ -43,12 +49,15 @@ def kind_of(path: str) -> str | None:
 def sections(path: Path) -> list[tuple[str, int]]:
     """(heading, bytes) for each `#`/`##` section, code fences respected."""
     result: list[tuple[str, int]] = []
-    title, size, fenced = "(preamble)", 0, False
+    title, size, fence = "(preamble)", 0, ""
     for line in path.read_bytes().splitlines(keepends=True):
         text = line.decode("utf-8", "replace")
-        if text.lstrip().startswith("```"):
-            fenced = not fenced
-        if not fenced and re.match(r"#{1,2} ", text):
+        marker = re.match(r" {0,3}(`{3,}|~{3,})", text)
+        if marker and not fence:
+            fence = marker.group(1)
+        elif marker and marker.group(1).startswith(fence) and not text.strip().strip("`~"):
+            fence = ""
+        if not fence and re.match(r"#{1,2} ", text):
             if size:
                 result.append((title, size))
             title, size = text.strip(), 0
@@ -58,21 +67,33 @@ def sections(path: Path) -> list[tuple[str, int]]:
     return result
 
 
+def regular_file_inside(root: Path, rel: str) -> Path | None:
+    """The file to read, or None for a symlink or anything outside ``root``."""
+    path = root / rel
+    if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+        return None
+    return path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", nargs="?", default=".")
     parser.add_argument("--sections", nargs="*", default=[], metavar="FILE")
+    parser.add_argument("--data", nargs="*", default=[], metavar="DIR")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     root = Path(args.root).resolve()
 
+    data = tuple(d.strip("/") for d in args.data)
     files = [
-        {"path": p, "kind": k, "bytes": (root / p).stat().st_size}
+        {"path": p, "kind": k, "bytes": path.stat().st_size}
         for p in tracked(root)
-        if (k := kind_of(p)) and (root / p).is_file()
+        if (k := kind_of(p, data)) and (path := regular_file_inside(root, p))
     ]
     files.sort(key=lambda f: (-f["bytes"], f["path"]))
-    by_section = {f: sections(root / f) for f in args.sections}
+    by_section = {
+        f: sections(path) for f in args.sections if (path := regular_file_inside(root, f))
+    }
 
     if args.json:
         print(json.dumps({"files": files, "sections": by_section}, indent=1))

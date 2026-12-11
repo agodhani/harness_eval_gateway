@@ -10,7 +10,8 @@ Text is kept only when no check can replace it and an experiment shows it helps.
 ## 1. Inventory
 
 `python3 <skill>/scripts/inventory.py . --sections AGENTS.md <other big files>`
-prints every agent-facing file with its bytes, and bytes per section.
+prints every agent-facing file with its bytes, and bytes per section. Pass
+`--data <dir>` for text the product loads as data (presets, templates).
 
 Classify each claim (per section for large files) as:
 
