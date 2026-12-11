@@ -1,0 +1,119 @@
+.ops-page {
+  min-width: 0;
+  display: grid;
+  gap: 1.25rem;
+}
+.ops-page .panel,
+.ops-page .table-scroll {
+  min-width: 0;
+  max-width: 100%;
+}
+.ops-page .table-scroll {
+  overflow-x: auto;
+}
+.ops-page th {
+  white-space: nowrap;
+}
+.ops-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+.ops-kpis .stat {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.ops-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+.ops-chart {
+  width: 100%;
+  height: 130px;
+  display: block;
+  padding: 0 1rem;
+}
+.ops-gridline {
+  stroke: var(--border);
+}
+.ops-line {
+  stroke: var(--accent);
+}
+.ops-line-error {
+  stroke: var(--red);
+}
+.ops-chart-caption {
+  margin: 0;
+  padding: 0.5rem 1.25rem 1rem;
+}
+.ops-subline {
+  display: block;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.ops-window {
+  display: grid;
+  gap: 0.3rem;
+}
+.ops-quotas,
+.ops-export {
+  padding: 1.25rem;
+}
+.ops-quotas {
+  display: grid;
+  gap: 1.25rem;
+}
+.ops-quota-label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.ops-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  padding: 0 1.25rem 1rem;
+}
+.ops-alerts {
+  list-style: none;
+  padding: 0 1.25rem 1rem;
+  margin: 0;
+}
+.ops-alerts li {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.ops-export p {
+  margin-top: 0;
+}
+.ops-export a {
+  overflow-wrap: anywhere;
+}
+.ops-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+@media (max-width: 1000px) {
+  .ops-charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 650px) {
+  .ops-kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

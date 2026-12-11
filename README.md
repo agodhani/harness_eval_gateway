@@ -102,6 +102,9 @@ curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://localhost:8001/ap
 cd web && npm ci && npm run dev              # http://localhost:3000
 ```
 
+On this branch the web app also has a **Flightdeck** tab; see
+[`docs/flightdeck-shell.md`](docs/flightdeck-shell.md).
+
 The model catalog should include `qwen2.5-coder:3b`; the retry gives the
 gateway time to start on the first boot.
 
