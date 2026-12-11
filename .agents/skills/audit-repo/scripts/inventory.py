@@ -49,13 +49,18 @@ def kind_of(path: str, data: tuple[str, ...] = ()) -> str | None:
 def sections(path: Path) -> list[tuple[str, int]]:
     """(heading, bytes) for each `#`/`##` section, code fences respected."""
     result: list[tuple[str, int]] = []
-    title, size, fence = "(preamble)", 0, ""
+    title, size, fence, indent = "(preamble)", 0, "", 0
     for line in path.read_bytes().splitlines(keepends=True):
         text = line.decode("utf-8", "replace")
-        marker = re.match(r"\s*(`{3,}|~{3,})", text)
+        marker = re.match(r"( *)(`{3,}|~{3,})", text)
         if marker and not fence:
-            fence = marker.group(1)
-        elif marker and marker.group(1).startswith(fence) and not text.strip().strip("`~"):
+            indent, fence = len(marker.group(1)), marker.group(2)
+        elif (
+            marker
+            and marker.group(2).startswith(fence)
+            and len(marker.group(1)) <= indent + 3  # deeper is code inside the block
+            and not text.strip().strip("`~")
+        ):
             fence = ""
         if not fence and re.match(r"#{1,2} ", text):
             if size:
