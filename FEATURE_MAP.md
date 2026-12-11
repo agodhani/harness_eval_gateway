@@ -240,9 +240,15 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
   the lookup, so a replay 429s at the same point the live run did. Only
   complete 2xx responses are stored; `count_tokens`/`/v1/models` bypass the
   cache; cache failures degrade to a miss (never a proxy 5xx).
+  **Hot-path overhead:** upstream and event-ingest HTTP go through pooled
+  keep-alive clients (`http_pool.shared_client`, one per event loop + target
+  config, cookie-less because every cred shares them, closed on gateway
+  shutdown) instead of a fresh `httpx.AsyncClient` per call, and the budget
+  gate does its reads (`_budget_reads`: budget state + run total + sandbox
+  total) on one DB session / one thread hop.
 - **Where:** `gateway/` (`main.py`, `cache.py`, `creds.py`, `metering.py`,
-  `deps.py`, `config.py`, `mint_cred.py` CLI), compose service `gateway`
-  (:8081→8080)
+  `deps.py`, `http_pool.py`, `config.py`, `mint_cred.py` CLI), compose
+  service `gateway` (:8081→8080)
 - **Verify:**
   - Unit: `tests/unit/gateway/` (creds, metering, proxy — hermetic; protocol
     pass-throughs + SSE usage normalization covered; stream retry + client-
@@ -258,7 +264,10 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
     lookup/store failure degradation),
     `test_speed_metrics.py` (PR30 ttft_ms/total_ms/tokens_per_sec on
     buffered + streamed llm_response payloads, first-byte shim, replay →
-    null rate)
+    null rate),
+    `test_http_pool.py` (client reuse per target, per-loop + per-config
+    isolation, no cookie persistence across callers, shutdown close,
+    ingest POSTs sharing one client)
   - Manual: mint cred (`uv run python -m gateway.mint_cred`) →
     `curl localhost:8081/v1/chat/completions` → completion + event rows
   - M2 e2e proven: sandbox→gateway→Ollama→events (see run

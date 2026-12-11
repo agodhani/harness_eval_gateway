@@ -70,7 +70,8 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -98,6 +99,7 @@ from gateway.deps import (
     get_session_factory,
     get_upstream_client,
 )
+from gateway.http_pool import close_shared_clients
 
 log = logging.getLogger("gateway.main")
 
@@ -144,30 +146,42 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-def _tokens_used(run_uuid: uuid.UUID) -> int:
-    """Run token total for the budget gate on a FRESH session.
+def _budget_reads(
+    run_uuid: uuid.UUID, sandbox_uuid: uuid.UUID | None, per_sandbox: bool
+) -> tuple[dict[str, Any], int, int | None]:
+    """Everything the budget gate reads, on ONE fresh session.
+
+    Returns ``(budget_state, run_tokens_used, sandbox_tokens_used)``:
+
+    - budget state (F30) — summed ``extend_budget`` grants + already-emitted
+      ``budget_warning`` limit kinds for the sandbox, read fresh per request
+      so a control-plane extension takes effect on the NEXT call without
+      restarting the cell (empty state for sandbox-less creds);
+    - the run's metered token total;
+    - the sandbox's own total (PR28 per-cell gate) when ``per_sandbox``.
 
     Called via ``asyncio.to_thread`` — it must not reuse a request-scoped
-    session, which would share one DBAPI connection across threads.
+    session, which would share one DBAPI connection across threads. One
+    session = one pool checkout and one thread hop per gated request.
     """
     with get_session_factory()() as session:
-        return metering.tokens_used(session, run_uuid)
-
-
-def _sandbox_tokens_used(run_uuid: uuid.UUID, sandbox_uuid: uuid.UUID) -> int:
-    """One sandbox's token total (PR28 per-cell gate) — same fresh-session
-    rule as ``_tokens_used``."""
-    with get_session_factory()() as session:
-        return metering.tokens_used(session, run_uuid, sandbox_id=sandbox_uuid)
-
-
-def _budget_state(run_uuid: uuid.UUID, sandbox_uuid: uuid.UUID) -> dict[str, Any]:
-    """F30 budget-resilience state for one sandbox — summed ``extend_budget``
-    grants + already-emitted ``budget_warning`` limit kinds. Read fresh per
-    request so a control-plane extension takes effect on the NEXT call
-    without restarting the cell."""
-    with get_session_factory()() as session:
-        return metering.budget_state(session, run_uuid, sandbox_uuid)
+        bstate: dict[str, Any] = (
+            metering.budget_state(session, run_uuid, sandbox_uuid)
+            if sandbox_uuid is not None
+            else {
+                "added_tokens": 0,
+                "added_cost_usd": 0.0,
+                "extensions": 0,
+                "warned": set(),
+            }
+        )
+        used = metering.tokens_used(session, run_uuid)
+        sb_used = (
+            metering.tokens_used(session, run_uuid, sandbox_id=sandbox_uuid)
+            if per_sandbox and sandbox_uuid is not None
+            else None
+        )
+    return bstate, used, sb_used
 
 
 # Body params only Ollama understands — harnesses tuned for Ollama (miniloop's
@@ -762,17 +776,10 @@ async def _budget_gate(
     # F30: extension store — ``budget_extended`` checkpoints sum onto BOTH
     # ceilings this cred passes through, so POST .../extend_budget (or an
     # auto_extend bump) widens the live gate without a restart.
-    bstate: dict[str, Any] = (
-        await asyncio.to_thread(_budget_state, run_uuid, sandbox_uuid)
-        if sandbox_uuid is not None
-        else {
-            "added_tokens": 0,
-            "added_cost_usd": 0.0,
-            "extensions": 0,
-            "warned": set(),
-        }
+    sandbox_limit = metering.sandbox_token_budget(claims)
+    bstate, used, sb_used = await asyncio.to_thread(
+        _budget_reads, run_uuid, sandbox_uuid, sandbox_limit is not None
     )
-    used = await asyncio.to_thread(_tokens_used, run_uuid)
     if provider == "bedrock":
         try:
             estimate = bedrock_max_tokens(body) or 0
@@ -835,11 +842,9 @@ async def _budget_gate(
         )
         bstate["warned"].add("run_tokens")
 
-    sandbox_limit = metering.sandbox_token_budget(claims)
-    if sandbox_limit is None or sandbox_uuid is None:
+    if sandbox_limit is None or sb_used is None:
         return None
     sandbox_limit += int(bstate["added_tokens"])
-    sb_used = await asyncio.to_thread(_sandbox_tokens_used, run_uuid, sandbox_uuid)
     if sb_used + estimate <= sandbox_limit:
         if (
             sb_used >= metering.BUDGET_WARN_FRACTION * sandbox_limit
@@ -1466,9 +1471,17 @@ async def internal_done(
 # ---------------------------------------------------------------------------
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    yield
+    await close_shared_clients()
+
+
 def create_app() -> FastAPI:
     get_settings()  # fail fast on bad env config
-    app = FastAPI(title="harness_eval_gateway (AI gateway)", version="0.1.0")
+    app = FastAPI(
+        title="harness_eval_gateway (AI gateway)", version="0.1.0", lifespan=_lifespan
+    )
 
     # Sandboxes and local tooling may call the gateway directly — allow all.
     app.add_middleware(
