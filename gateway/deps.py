@@ -7,7 +7,7 @@
 (``x-heg-provider`` header → ``PROVIDER_ROUTES`` model globs →
 ``UPSTREAM_PROVIDER``); one resolution shared by the upstream client,
 body rewriting, and event attribution via FastAPI's per-request dep cache.
-``get_upstream_client`` — httpx.AsyncClient pointed at that resolved
+``get_upstream_client`` — pooled httpx.AsyncClient pointed at that resolved
 upstream; tests override this dependency with a MockTransport.
 ``get_ollama_client`` — same, pinned to Ollama regardless of provider
 routing (``/v1/models/pull`` only).
@@ -31,6 +31,7 @@ from gateway.bedrock import BedrockTransport
 from gateway.cache import ResponseCache
 from gateway.config import ProviderName, get_settings, require_provider
 from gateway.creds import CredClaims, CredError, verify_cred
+from gateway.http_pool import shared_client
 
 log = logging.getLogger(__name__)
 
@@ -238,7 +239,7 @@ def get_provider(
 async def get_upstream_client(
     provider: Annotated[ProviderName, Depends(get_provider)],
 ) -> AsyncIterator[httpx.AsyncClient]:
-    """Per-request upstream client for the resolved provider."""
+    """Pooled upstream client for the resolved provider."""
     settings = get_settings()
     if provider == "bedrock":
         async with httpx.AsyncClient(
@@ -247,12 +248,11 @@ async def get_upstream_client(
         ) as client:
             yield client
         return
-    async with httpx.AsyncClient(
+    yield shared_client(
         base_url=settings.upstream_base_url_for(provider),
         headers=settings.upstream_headers_for(provider),
         timeout=settings.UPSTREAM_TIMEOUT_SECONDS,
-    ) as client:
-        yield client
+    )
 
 
 async def get_ollama_client() -> AsyncIterator[httpx.AsyncClient]:
@@ -264,8 +264,7 @@ async def get_ollama_client() -> AsyncIterator[httpx.AsyncClient]:
     API).
     """
     settings = get_settings()
-    async with httpx.AsyncClient(
+    yield shared_client(
         base_url=settings.OLLAMA_UPSTREAM_URL.rstrip("/"),
         timeout=settings.UPSTREAM_TIMEOUT_SECONDS,
-    ) as client:
-        yield client
+    )
