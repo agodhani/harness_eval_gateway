@@ -133,6 +133,12 @@ def test_a_trailing_separator_keeps_the_exit_code():
     assert found == [('pkg.install', 'requests', 1)]
 
 
+def test_shell_option_values_do_not_hide_the_script():
+    event = _event(1, "shell_command", {"command": "bash -o pipefail -c 'pip install requests'"})
+    found = [(a.kind, a.target, a.exit_code) for a in events_to_actions([event])][1:]
+    assert found == [('pkg.install', 'requests', None)]
+
+
 def test_judge_phase_is_not_exported():
     later = TS + timedelta(seconds=5)
     rows = [

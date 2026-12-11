@@ -372,12 +372,18 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
         head = words[0].rsplit("/", 1)[-1] if words else ""
         script = None
         # Only the shell's own flags, before its first operand, name a script.
-        for i, word in enumerate(words[1:-1], start=1):
-            if not word.startswith("-"):
+        i = 1
+        while i < len(words) - 1:
+            word = words[i]
+            if word in {"-o", "+o", "-O", "+O"}:
+                i += 2
+                continue
+            if not word.startswith(("-", "+")):
                 break
             if re.fullmatch(r"-[a-z]*c", word):
                 script = words[i + 1]
                 break
+            i += 1
         if head in _SHELLS and script is not None and depth < 2:
             found.extend(_segments(script, depth + 1))
         elif words:
