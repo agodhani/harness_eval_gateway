@@ -206,7 +206,7 @@ async def import_skillpack(
         target = github.parse_github_url(body.url)
         imp_root = store.imported_root(settings)
         vendored_names = set(provision.known_skillpacks(settings.SKILLPACKS_DIR))
-        # One pack-name namespace across both roots .
+        # One pack-name namespace across both roots.
         taken = vendored_names | store.existing_pack_names(imp_root)
 
         # Pack-target resolution happens BEFORE the fetch so a colliding
