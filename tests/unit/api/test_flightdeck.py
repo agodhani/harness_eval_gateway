@@ -139,6 +139,12 @@ def test_shell_option_values_do_not_hide_the_script():
     assert found == [('pkg.install', 'requests', None)]
 
 
+def test_a_here_string_is_not_a_heredoc():
+    event = _event(1, "shell_command", {"command": 'grep x <<< "$out"\nrm old.txt'})
+    found = [(a.kind, a.target, a.exit_code) for a in events_to_actions([event])][1:]
+    assert found == [('fs.delete', 'old.txt', None)]
+
+
 def test_judge_phase_is_not_exported():
     later = TS + timedelta(seconds=5)
     rows = [
