@@ -5,7 +5,7 @@
 # Runs `claude -p --output-format stream-json --verbose
 # --dangerously-skip-permissions` inside the locked-down `heg-sandbox`
 # network via the python shim `adapters.claude_code` (seeds ~/.claude.json so
-# headless mode skips onboarding — see docs/p25-harness-adapters.md).
+# headless mode skips onboarding).
 # Model traffic is the Anthropic Messages API at the gateway's /v1/messages —
 # there is no other egress.
 #

@@ -14,7 +14,7 @@ import { defineConfig, devices } from "@playwright/test";
  *
  * Future specs live in `web/e2e/` and inherit `baseURL` + the managed server.
  * Specs that need backend services (API, Postgres, gateway) should be gated
- * once those exist — see FEATURE_MAP.md phases.
+ * once those exist.
  */
 const PORT = Number(process.env.E2E_PORT ?? 3000);
 const BASE_URL = `http://localhost:${PORT}`;

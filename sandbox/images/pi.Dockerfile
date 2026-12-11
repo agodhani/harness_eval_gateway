@@ -3,8 +3,7 @@
 #
 # Runs `pi --mode json` inside the locked-down `heg-sandbox` network via the
 # python shim `adapters.pi` (writes ~/.pi/agent/models.json declaring a "heg"
-# provider at the gateway's /v1/chat/completions — see
-# docs/p25-harness-adapters.md). There is no other egress.
+# provider at the gateway's /v1/chat/completions). There is no other egress.
 #
 # Env contract (set by orchestrator/provision.py via the adapter):
 #   GATEWAY_BASE_URL / GATEWAY_CRED / MODEL_NAME / TASK_PROMPT / WORKSPACE

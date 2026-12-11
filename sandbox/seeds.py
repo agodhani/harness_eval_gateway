@@ -889,6 +889,18 @@ def _seed_meta(seeds_dir: Path) -> dict[str, Any] | None:
     return meta if isinstance(meta, dict) else None
 
 
+def seed_root_for(state_dir: Path | str) -> Path:
+    """``<data>/seeds``: a sibling of the state and artifact dirs under ``<data>``."""
+    return Path(state_dir).parent / "seeds"
+
+
+def run_seed_content_dir(state_dir: Path | str, run_id: Any) -> Path:
+    """Where ``prepare_run_seed`` leaves a run's materialized tree. The one
+    place that knows the layout: provisioning, the monitor's empty-workspace
+    check and the evaluator's unchanged-seed check must all agree on it."""
+    return seed_root_for(state_dir) / str(run_id) / "content"
+
+
 def prepare_run_seed(
     run_id: Any,
     task_inputs: dict[str, Any],
@@ -919,7 +931,7 @@ def prepare_run_seed(
         raise SeedError("task_inputs.ref requires repo_url")
 
     seeds_dir = Path(seed_root) / str(run_id)
-    content = seeds_dir / "content"
+    content = seeds_dir / "content"  # == run_seed_content_dir(state_dir, run_id)
     # Idempotent reuse: content + meta appear together via the atomic rename
     # below — a pair means a completed materialization.
     if content.is_dir():

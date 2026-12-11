@@ -2,7 +2,7 @@
 
 Two guarantees for every adapter in ``orchestrator.adapters.ADAPTERS``:
 
-1. The AGENTS.md contract surface exists and returns sane shapes:
+1. The adapter contract surface exists and returns sane shapes:
    ``image_spec`` (with an existing Dockerfile for CLI adapters), ``env``,
    ``launch``, ``translate_events``, ``parse_terminal_state``,
    ``completion_signal``.

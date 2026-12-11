@@ -6,8 +6,7 @@
    ``harness_configs × participant models`` (PR14; sequential — cheap,
    simpler DB handling; spawn failures are per-sandbox).
 2. ``running`` → one monitor task per spawned sandbox (``asyncio.gather``).
-3. All terminal → ``evaluating`` → per-sandbox evaluator calls (contract in
-   docs/orchestrator-plan.md §5, implemented by F7 in ``evaluator/``).
+3. All terminal → ``evaluating`` → per-sandbox evaluator calls (implemented in ``evaluator/``).
 4. ``done`` when ≥1 Score row exists for the run, else ``failed``.
 
 ``rescore_run(run_id)`` (PR5) re-enters ``evaluating`` from a terminal
@@ -39,6 +38,7 @@ from db.models import CheckerResult, Event, Rubric, Run, Sandbox, Score
 from evaluator.grounding import judge_grounding
 from gateway.creds import mint_cred
 from gateway.metering import tokens_used
+from sandbox import seeds
 from sandbox.runtime import SandboxRuntime
 from scoring import checkers
 from scoring.model_checks import MODEL_CHECKS, GroundingCheck, measure_checks, read_output
@@ -683,7 +683,7 @@ async def _evaluate_all(
             "judge_max_tokens": int(settings.EVAL_JUDGE_MAX_TOKENS),
         }
         if not is_prompt_cell and (sb.harness_config or {}).get("seed_sha"):
-            kwargs["seed_dir"] = Path(runtime.state_dir).parent / "seeds" / str(run.id) / "content"
+            kwargs["seed_dir"] = seeds.run_seed_content_dir(runtime.state_dir, run.id)
         # One judge at a time (sequential — the eval sandbox id + staged
         # workspace are per-sandbox, not per-judge). Each judge gets its
         # own cred + retry budget; one judge's failure mustn't zero the

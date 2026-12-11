@@ -1,10 +1,7 @@
 # harness_eval_gateway
 
 A platform for comparatively evaluating **AI coding-agent harnesses** on coding
-tasks, with a custom AI gateway as the observability layer. See
-[AGENTS.md](./AGENTS.md) for the product vision/architecture and
-[FEATURE_MAP.md](./FEATURE_MAP.md) for the feature index (what's built, where it
-lives, how to verify).
+tasks, with a custom AI gateway as the observability layer.
 
 **MVP:** 1 model (local Ollama) × 2 miniloop harness configs → 2 concurrent
 Docker sandboxes, rubric-scored by a sandboxed evaluator.
@@ -33,19 +30,19 @@ python web apps (flask/django/…) executed and served on localhost:
 ## Layout
 
 ```
-api/           FastAPI control-plane (health endpoints in F0)
+api/           FastAPI control-plane
 db/            SQLAlchemy models + Alembic migrations (db/migrations/)
-gateway/       LLM proxy: providers, metering, budgets      (F3)
-orchestrator/  run state machine, rubric gen, lifecycle      (F2)
-adapters/      harness adapters — miniloop + shipped CLIs    (F5/F10)
-sandbox/       image defs, workspace prep, done mechanism    (F4)
-evaluator/     rubric scoring agent                          (F7)
-scoring/       objective signal collectors (static + exec/coverage) (F7)
-skillpacks/    vendored default packs                        (F5)
-task_presets/  vendored task presets                         (F24)
-rubric_templates/  vendored rubric template JSON             (F26)
-benchmark_suites/  vendored suite.yaml task lists + checks   (F25)
-web/           Next.js app (incl. /dashboard, /compare, /leaderboard + /share)  (F1/F6/F8/F27/F28/F29)
+gateway/       LLM proxy: providers, metering, budgets
+orchestrator/  run state machine, rubric gen, lifecycle
+adapters/      harness adapters — miniloop + shipped CLIs
+sandbox/       image defs, workspace prep, done mechanism
+evaluator/     rubric scoring agent
+scoring/       objective signal collectors (static + exec/coverage)
+skillpacks/    vendored default packs
+task_presets/  vendored task presets
+rubric_templates/  vendored rubric template JSON
+benchmark_suites/  vendored suite.yaml task lists + checks
+web/           Next.js app (incl. /dashboard, /compare, /leaderboard + /share)
 data/artifacts/  run outputs (gitignored)
 tests/         pytest
 ```
@@ -126,7 +123,5 @@ uv run alembic upgrade head --sql              # offline SQL preview
 
 ## Conventions
 
-- Python 3.12+, type hints, pydantic at boundaries, asyncio for I/O.
-- `events` table is **append-only** — never update/delete rows.
-- Update `FEATURE_MAP.md` when a feature's paths/tests/UI change (definition of
-  done). Dev-environment commands also live in `AGENTS.md` → Working conventions.
+Rules live in checks, not prose: `pyproject.toml` (ruff) and
+`tests/unit/test_repo_invariants.py`. Bedrock setup: [docs/bedrock.md](docs/bedrock.md).

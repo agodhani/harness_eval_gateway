@@ -1,6 +1,6 @@
 """F7 — evaluator: post-run LLM judge scoring artifacts against the rubric.
 
-Public contract for the orchestrator (docs/orchestrator-plan.md §5)::
+Public contract for the orchestrator::
 
     from evaluator import evaluate_sandbox
     scores = await evaluate_sandbox(...)

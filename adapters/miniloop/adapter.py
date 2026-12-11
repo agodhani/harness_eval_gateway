@@ -1,6 +1,6 @@
 """Harness adapter contract for miniloop — plain functions, no framework.
 
-Implements the contract from AGENTS.md::
+Implements the adapter contract::
 
     image_spec()          -> dict describing the sandbox image
     env(...)              -> env vars wiring the harness to the gateway

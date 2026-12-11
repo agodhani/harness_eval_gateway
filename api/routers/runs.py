@@ -633,7 +633,7 @@ def _hard_delete_run(session: Session, run: Run) -> None:
     """Cascade-delete one terminal run's rows: scores + artifacts hang off
     sandboxes, events/rubrics/sandboxes off the run (no ORM cascade is
     declared, so FK order matters — children first). Events are append-only
-    per AGENTS.md — hard delete is the explicit exception (junk-run removal).
+    — hard delete is the explicit exception (junk-run removal).
     """
     sandbox_ids = select(Sandbox.id).where(Sandbox.run_id == run.id)
     session.execute(delete(Score).where(Score.sandbox_id.in_(sandbox_ids)))
@@ -668,7 +668,7 @@ def _remove_artifact_dir(run_id: uuid.UUID) -> None:
     materialized seed (PR24: ``<data>/seeds/<run_id>/``)."""
     artifact_jail = Path(get_settings().ARTIFACT_ROOT).resolve()
     _remove_data_dir(artifact_jail, run_id, label="artifact")
-    _remove_data_dir(artifact_jail.parent / "seeds", run_id, label="seed")
+    _remove_data_dir(seeds.seed_root_for(artifact_jail), run_id, label="seed")
 
 
 def _remove_staged_upload(
