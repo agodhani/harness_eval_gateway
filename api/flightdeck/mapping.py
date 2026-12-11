@@ -87,6 +87,7 @@ _WORKSPACE_PREFIXES = ("/workspace/", "/work/", "/home/agent/workspace/")
 
 class EventLike(Protocol):
     id: int
+    source: str
     ts: datetime
     type: str
     payload: dict[str, Any]
@@ -110,9 +111,29 @@ class Action:
         return out
 
 
-def span_id(sandbox_id: uuid.UUID, event_id: int) -> str:
-    """Deterministic ``span_<ULID-shaped>`` id, so re-exports deduplicate."""
-    value = uuid.uuid5(_SPAN_NAMESPACE, f"{sandbox_id}:{event_id}").int
+def participant_events(events: Iterable[EventLike]) -> list[EventLike]:
+    """Drop the judge phase: everything from the first evaluator event on.
+
+    Same boundary as ``api/routers/analytics.py::_eval_boundaries``.
+    """
+    rows = list(events)
+    boundary = min(
+        (e.ts for e in rows if e.source == "evaluator" and e.ts is not None), default=None
+    )
+    return [
+        e
+        for e in rows
+        if e.source != "evaluator" and not (boundary and e.ts is not None and e.ts >= boundary)
+    ]
+
+
+def span_id(flightdeck_run_id: str, sandbox_id: uuid.UUID, event_id: int) -> str:
+    """Deterministic ``span_<ULID-shaped>`` id, so re-exports deduplicate.
+
+    Flightdeck deduplicates span ids across runs, so the destination run is
+    part of the id: the same sandbox can be recorded under a second run.
+    """
+    value = uuid.uuid5(_SPAN_NAMESPACE, f"{flightdeck_run_id}:{sandbox_id}:{event_id}").int
     chars = []
     for _ in range(26):
         chars.append(_CROCKFORD[value & 31])
@@ -263,7 +284,7 @@ def events_to_spans(
             continue
         spans.append(
             {
-                "id": span_id(sandbox_id, event.id),
+                "id": span_id(flightdeck_run_id, sandbox_id, event.id),
                 "runId": flightdeck_run_id,
                 "parentId": None,
                 "turnIndex": max(turn - 1, 0),

@@ -25,6 +25,7 @@ from api.flightdeck.mapping import (
     Action,
     events_to_actions,
     events_to_spans,
+    participant_events,
 )
 from api.pricing import PriceBook, estimate_cost_usd, load_book
 from db.models import Event, Run, Sandbox
@@ -307,7 +308,8 @@ async def export_sandbox(
     run = db.get(Run, sandbox.run_id)
     harness_config = sandbox.harness_config or {}
     model = sandbox_model(harness_config, run.model_name)
-    events = list(
+    # The judge's own model and tool calls are not the agent's behaviour.
+    events = participant_events(
         db.execute(
             select(Event).where(Event.sandbox_id == sandbox_id).order_by(Event.id)
         ).scalars()

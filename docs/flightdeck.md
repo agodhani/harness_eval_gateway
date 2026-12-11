@@ -13,8 +13,9 @@ Flightdeck** on a finished sandbox:
 1. Translates its events into Flightdeck telemetry spans and posts them to
    `POST /api/v1/telemetry/spans` (`llm_response` → `model_call`; tool, shell,
    file and test events → `tool_call`; `context_compacted` → `compaction`).
-   Span ids derive from the sandbox and event ids, so sending again adds
-   nothing twice.
+   Only the agent's own events are sent; the judge phase is left out. Span
+   ids derive from the Flightdeck run, sandbox and event ids, so sending
+   again adds nothing twice.
 2. Replays the actions the agent took through Flightdeck's policy preflight
    (`POST /api/v1/runs/:id/actions/preflight`). Shell commands become
    `shell.exec`, plus `pkg.install`, `net.egress`, `git.push`,
