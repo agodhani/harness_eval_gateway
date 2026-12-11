@@ -1,0 +1,58 @@
+.spend-page {
+  min-width: 0;
+}
+.spend-page .panel,
+.spend-page .table-scroll {
+  min-width: 0;
+  max-width: 100%;
+}
+.spend-page .table-scroll {
+  overflow-x: auto;
+}
+.spend-page .spend-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 1rem;
+}
+.spend-page .spend-controls label,
+.spend-page .spend-import label {
+  display: grid;
+  gap: 0.4rem;
+}
+.spend-page .spend-controls select {
+  min-width: 10rem;
+}
+.spend-page .spend-budget-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.spend-page .spend-budget-edit input[type='number'] {
+  width: 7rem;
+}
+.spend-page .spend-budget-edit input[type='checkbox'] {
+  width: auto;
+}
+.spend-page .spend-burn {
+  min-width: 6rem;
+}
+.spend-page .spend-import {
+  display: grid;
+  gap: 1rem;
+  max-width: 52rem;
+}
+.spend-page .spend-import textarea {
+  min-height: 8rem;
+  width: 100%;
+}
+.spend-page th {
+  white-space: nowrap;
+}
+.spend-page .metric-hint-button {
+  text-transform: none;
+}
+.spend-page .spend-tolerance {
+  padding: 0 1.25rem;
+}

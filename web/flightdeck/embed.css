@@ -1,0 +1,40 @@
+/* Fits the vendored Flightdeck UI under the product bar. Loaded after
+   vendor/app/styles.css; the vendored sheet itself is never edited. */
+body {
+  margin: 0;
+}
+.fd-embed .sidebar {
+  top: var(--fd-top);
+  /* The nav is taller than a laptop viewport and the sidebar is fixed, so
+     without this the last links cannot be reached. */
+  overflow-y: auto;
+}
+.fd-embed .shell,
+.fd-embed .sign-in-page {
+  min-height: calc(100vh - var(--fd-top));
+}
+.fd-status {
+  padding: 24px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.fd-embed {
+  --fd-top: var(--gw-bar-h);
+}
+.fd-embed--demo {
+  --fd-top: calc(var(--gw-bar-h) + 28px);
+}
+.fd-demo-banner {
+  box-sizing: border-box;
+  height: 28px;
+  margin: 0;
+  padding: 0 20px;
+  font-size: 12px;
+  line-height: 27px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--amber);
+  background: var(--amber-bg);
+  border-bottom: 1px solid var(--border);
+}

@@ -1,0 +1,10 @@
+{
+  "repo": "https://github.com/agodhani/agent-gateway",
+  "commit": "9a7ea9c06396b66a10581ba6e1f19542b06dcd8c",
+  "dirty": false,
+  "sources": [
+    "apps/web/src",
+    "packages/contracts/src",
+    "apps/web/public/mockServiceWorker.js"
+  ]
+}
