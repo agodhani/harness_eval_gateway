@@ -109,6 +109,12 @@ def test_hyphenated_heredoc_delimiter_ends_the_body():
     assert found == [('fs.delete', 'old.txt', None)]
 
 
+def test_redirection_is_not_part_of_the_egress_target():
+    event = _event(1, "shell_command", {"command": 'curl "https://example.com/path">out.txt'})
+    found = [(a.kind, a.target, a.exit_code) for a in events_to_actions([event])][1:]
+    assert found == [('net.egress', 'https://example.com/path', None)]
+
+
 def test_judge_phase_is_not_exported():
     later = TS + timedelta(seconds=5)
     rows = [

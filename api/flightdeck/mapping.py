@@ -80,7 +80,7 @@ _VALUE_FLAGS = {
     "--prefix",
     "--registry",
 }
-_URL = re.compile(r"https?://[^\s'\"|;&)]+")
+_URL = re.compile(r"https?://[^\s'\"|;&)<>]+")
 _SEGMENT_SPLIT = re.compile(r"&&|\|\||[;|\n]")
 _WORKSPACE_PREFIXES = ("/workspace/", "/work/", "/home/agent/workspace/")
 
