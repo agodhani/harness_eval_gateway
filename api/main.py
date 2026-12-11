@@ -10,6 +10,7 @@ state after an api restart — in-process tasks die with the process) and
 starts/stops the artifact-preview TTL reaper (F12).
 """
 
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -38,7 +39,7 @@ from orchestrator import runner
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await runner.startup_sweep()
     preview.start_reaper()
     yield
