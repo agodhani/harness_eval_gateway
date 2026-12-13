@@ -112,10 +112,10 @@ def _json_setting(raw: Any, kind: type, name: str) -> Any:
 
 
 def _literal(value: Any) -> str:
-    """Kubernetes expands ``$(VAR)`` in args and env values; ``$$(`` is its
-    escape for a literal ``$(`` — without it a task prompt containing e.g.
-    ``$(WORKSPACE)`` would be rewritten."""
-    return str(value).replace("$(", "$$(")
+    """Kubernetes expands ``$(VAR)`` in args and env values and reads ``$$``
+    as a literal ``$`` — doubling every ``$`` keeps a task prompt containing
+    e.g. ``$(WORKSPACE)`` or ``$$(WORKSPACE)`` byte-for-byte."""
+    return str(value).replace("$", "$$")
 
 
 def _skip_unsafe(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:

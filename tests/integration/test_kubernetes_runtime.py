@@ -168,13 +168,13 @@ def test_respawn_under_the_same_id_waits_for_the_old_pod(
 ) -> None:
     """Judge retries reuse the sandbox id: remove() doesn't wait, so spawn
     must outlast the old pod's termination. Also: ``$(VAR)`` stays literal."""
-    spec = _spec(runtime, tmp_path, cmd=["sh", "-c", "echo 'lit=$(WORKSPACE)'; sleep 600"])
+    spec = _spec(runtime, tmp_path, cmd=["sh", "-c", "echo 'lit=$(WORKSPACE) $$(WORKSPACE) $x'; sleep 600"])
     sid = spec.sandbox_id
     try:
         runtime.spawn(spec)
         _wait(runtime, sid, "running")
         deadline = time.monotonic() + 30
-        while "lit=$(WORKSPACE)" not in runtime.logs(sid):
+        while "lit=$(WORKSPACE) $$(WORKSPACE) $x" not in runtime.logs(sid):
             assert time.monotonic() < deadline, runtime.logs(sid)
             time.sleep(0.5)
         runtime.remove(sid)

@@ -205,10 +205,14 @@ def test_build_runtime_rejects_bad_config(tmp_path: Path, kw, match) -> None:
 
 def test_pod_manifest_keeps_dollar_paren_literal(tmp_path: Path) -> None:
     pod = _runtime(tmp_path).pod_manifest(
-        _spec(tmp_path, env={"TASK": "echo $(WORKSPACE)"}, cmd=["run", "ls $(WORKSPACE)"])
+        _spec(
+            tmp_path,
+            env={"TASK": "echo $(WORKSPACE)"},
+            cmd=["run", "ls $(WORKSPACE)", "make $$(WORKSPACE) $HOME"],
+        )
     )
     agent = pod["spec"]["containers"][0]
-    assert agent["args"] == ["run", "ls $$(WORKSPACE)"]
+    assert agent["args"] == ["run", "ls $$(WORKSPACE)", "make $$$$(WORKSPACE) $$HOME"]
     assert {"name": "TASK", "value": "echo $$(WORKSPACE)"} in agent["env"]
 
 
