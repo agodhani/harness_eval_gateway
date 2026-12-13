@@ -305,6 +305,9 @@ async def _run_follow_up(
     # run that finished near its cap can still take a follow-up.
     budgets = provision.budgets_for(run)
     spent = lifecycle._run_tokens_used(session_factory, run_id)
+    # auto_extend's +50% is of the turn's own allowance, not of the ceiling
+    # inflated by earlier turns' spend.
+    budgets["token_grant_base"] = int(budgets["token_budget"])
     budgets["token_budget"] = int(budgets["token_budget"]) + int(spent)
 
     seed = seeds.PreparedSeed(

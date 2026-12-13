@@ -263,7 +263,8 @@ def _maybe_auto_extend(
     payload: dict[str, Any] = {"stage": "budget_extended", "via": "auto"}
     if warn_conditions.get("run_tokens") and budgets.get("token_budget"):
         payload["added_tokens"] = max(
-            1, int(0.5 * int(budgets["token_budget"]))
+            1,
+            int(0.5 * int(budgets.get("token_grant_base") or budgets["token_budget"])),
         )
     elif warn_conditions.get("sandbox_tokens") and budgets.get(
         "sandbox_token_budget"

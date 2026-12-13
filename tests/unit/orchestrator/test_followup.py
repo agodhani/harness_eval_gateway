@@ -154,6 +154,7 @@ async def test_follow_up_gets_a_fresh_token_allowance(
         evaluator_fn=_score_writing_evaluator([]),
     )
     assert seen["token_budget"] == 1990
+    assert seen["token_grant_base"] == 1000
 
 
 async def test_chained_turns_carry_history(
