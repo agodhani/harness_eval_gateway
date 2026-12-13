@@ -85,6 +85,10 @@ spec:
     # the `heg` namespace for an in-cluster gateway, and the external
     # gateway's address — EDIT the ipBlock to the same address as
     # gateway-external.yaml (or delete the entry you don't use).
+    # Some CNIs (AWS VPC CNI's network policy agent) check the destination
+    # BEFORE the Service rewrite: if pods can't reach an external gateway
+    # there, also allow the Service's own address on 8080 — add an ipBlock
+    # for `kubectl -n heg-sandboxes get svc gateway -o jsonpath='{.spec.clusterIP}'`/32.
     - to:
         - namespaceSelector:
             matchLabels:
