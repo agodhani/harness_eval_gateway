@@ -77,7 +77,12 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
-    # The gateway, wherever the `gateway` Service resolves to. Narrow the
-    # `to:` once you know it (pod selector in-cluster, ipBlock outside).
+    # The gateway, wherever the `gateway` Service resolves to. Policies are
+    # enforced AFTER the Service rewrites the destination, so the port that
+    # must be allowed is the gateway's real listening port: 8080 in-cluster,
+    # 8081 for the docker-compose gateway (gateway-external.yaml). If yours
+    # differs, add it here. Narrow the `to:` once you know the address
+    # (pod selector in-cluster, ipBlock outside).
     - ports:
         - { protocol: TCP, port: 8080 }
+        - { protocol: TCP, port: 8081 }

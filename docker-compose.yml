@@ -91,6 +91,7 @@ services:
       # Multi-host scaling (deploy/k8s/README.md): "kubernetes" schedules
       # sandboxes as pods via the kubeconfig mounted below; docker = local.
       SANDBOX_BACKEND: ${SANDBOX_BACKEND:-docker}
+      SPAWN_MIN_FREE_MEM_MB: ${SPAWN_MIN_FREE_MEM_MB:-2048}
       RUN_MAX_CONCURRENT: ${RUN_MAX_CONCURRENT:-1}
       KUBECONFIG: /kube/config
       K8S_NAMESPACE: ${K8S_NAMESPACE:-heg-sandboxes}

@@ -72,12 +72,30 @@ all-Ollama runs to what one local model server can serve.
 kind create cluster --name heg
 kind load docker-image heg-sandbox:latest --name heg
 kubectl apply -f deploy/k8s/sandbox-namespace.yaml
-# gateway-external.yaml with the docker bridge address of the `kind` network
-# (docker network inspect kind) and the compose gateway port 8081
-kind get kubeconfig --name heg > /tmp/heg-kubeconfig   # server must be reachable from the api container
+
+# Point the gateway Service at the compose gateway: in gateway-external.yaml
+# set the address to the `kind` docker network's bridge IP
+# (docker network inspect kind) and keep port 8081 — or, if you publish the
+# gateway on another host port, use that port there AND add it to the
+# NetworkPolicy egress ports in sandbox-namespace.yaml.
+kubectl apply -f deploy/k8s/gateway-external.yaml
+
+# A kubeconfig the api container can use: the cluster's in-network address.
+kind get kubeconfig --internal --name heg > /tmp/heg-kubeconfig
+
 SANDBOX_BACKEND=kubernetes K8S_IMAGE_PULL_POLICY=IfNotPresent \
-  HEG_KUBECONFIG=/tmp/heg-kubeconfig docker compose up -d
+  SPAWN_MIN_FREE_MEM_MB=0 HEG_KUBECONFIG=/tmp/heg-kubeconfig \
+  docker compose up -d
+docker network connect kind "$(docker compose ps -q api)"
 ```
+
+Check the route before submitting a run: a pod in `heg-sandboxes` labelled
+`app.kubernetes.io/name: heg-sandbox` should get `200` from
+`http://gateway:8080/health`.
+
+If the browser loses `localhost:8001` after the api container joins the
+second network (IPv6 reset), use `NEXT_PUBLIC_API_URL=http://127.0.0.1:8001`
+for the web app.
 
 ## Limits today
 
