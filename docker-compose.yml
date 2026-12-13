@@ -32,8 +32,16 @@ services:
       retries: 12
 
   api:
-    build: .
+    build:
+      context: .
+      args:
+        # 1 = include the AWS CLI an EKS kubeconfig needs (deploy/k8s/README.md).
+        INSTALL_AWS_CLI: ${INSTALL_AWS_CLI:-0}
     environment:
+      AWS_REGION: ${AWS_REGION:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
       # `postgres` resolves on the `internal` network.
       DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/harness_eval
       # Host Ollama from inside the container (host install, port 11434).

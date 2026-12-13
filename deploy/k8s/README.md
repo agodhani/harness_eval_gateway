@@ -61,8 +61,14 @@ all-Ollama runs to what one local model server can serve.
 2. Create ECR repositories, push the sandbox images, set
    `K8S_IMAGE_REGISTRY` to the ECR prefix.
 3. Run the control plane on an EC2 instance in the same VPC with
-   docker-compose and `gateway-external.yaml` pointing at its private IP —
-   or as Deployments in the cluster with `gateway-in-cluster.yaml`.
+   docker-compose and `gateway-external.yaml` pointing at its private IP
+   (same IP in the NetworkPolicy's ipBlock) — or as Deployments in the
+   cluster with `gateway-in-cluster.yaml`.
+   An `aws eks update-kubeconfig` kubeconfig gets its token from the AWS
+   CLI, so build the api image with it: `INSTALL_AWS_CLI=1 docker compose
+   build api`. Credentials come from the instance role (set the instance's
+   IMDS hop limit to 2 so containers can reach it) or from `AWS_*`
+   variables in `.env`.
 4. Optional: a tainted spot node group for sandboxes, selected with
    `K8S_NODE_SELECTOR` / `K8S_TOLERATIONS`.
 
@@ -71,13 +77,14 @@ all-Ollama runs to what one local model server can serve.
 ```bash
 kind create cluster --name heg
 kind load docker-image heg-sandbox:latest --name heg
-kubectl apply -f deploy/k8s/sandbox-namespace.yaml
 
 # Point the gateway Service at the compose gateway: in gateway-external.yaml
 # set the address to the `kind` docker network's bridge IP
 # (docker network inspect kind) and keep port 8081 — or, if you publish the
-# gateway on another host port, use that port there AND add it to the
-# NetworkPolicy egress ports in sandbox-namespace.yaml.
+# gateway on another host port, use that port. Put the same address in the
+# NetworkPolicy's ipBlock in sandbox-namespace.yaml (and the port, if not
+# 8081), then apply both.
+kubectl apply -f deploy/k8s/sandbox-namespace.yaml
 kubectl apply -f deploy/k8s/gateway-external.yaml
 
 # A kubeconfig the api container can use: the cluster's in-network address.

@@ -13,6 +13,13 @@ COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker
 # schedules sandboxes as pods instead of local containers).
 COPY --from=registry.k8s.io/kubectl:v1.31.2 /bin/kubectl /usr/local/bin/kubectl
 
+# AWS CLI — only for an EKS kubeconfig, whose exec credential plugin runs
+# `aws eks get-token` (build with --build-arg INSTALL_AWS_CLI=1).
+ARG INSTALL_AWS_CLI=0
+RUN if [ "$INSTALL_AWS_CLI" = "1" ]; then \
+      UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools uv tool install awscli; \
+    fi
+
 # git — task-input repo seeds (PR24) shallow-fetch public repos at
 # provisioning time (sandbox/seeds.py `_git`). slim ships without it.
 RUN apt-get update \
