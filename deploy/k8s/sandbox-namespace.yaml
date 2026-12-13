@@ -81,8 +81,16 @@ spec:
     # enforced AFTER the Service rewrites the destination, so the port that
     # must be allowed is the gateway's real listening port: 8080 in-cluster,
     # 8081 for the docker-compose gateway (gateway-external.yaml). If yours
-    # differs, add it here. Narrow the `to:` once you know the address
-    # (pod selector in-cluster, ipBlock outside).
-    - ports:
+    # differs, add it here. `to:` limits those ports to the gateway itself:
+    # the `heg` namespace for an in-cluster gateway, and the external
+    # gateway's address — EDIT the ipBlock to the same address as
+    # gateway-external.yaml (or delete the entry you don't use).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: heg
+        - ipBlock:
+            cidr: 203.0.113.10/32
+      ports:
         - { protocol: TCP, port: 8080 }
         - { protocol: TCP, port: 8081 }

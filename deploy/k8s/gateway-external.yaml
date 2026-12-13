@@ -1,9 +1,10 @@
 # Sandboxes always call http://gateway:8080. When the gateway runs OUTSIDE
 # the cluster (the docker-compose stack on a VM, a kind cluster on your
 # laptop), point the name at its address: replace 203.0.113.10 / 8081 with
-# the host and port the cluster's nodes can reach the gateway on. A port
-# other than 8081 must also be allowed in sandbox-namespace.yaml's
-# NetworkPolicy (it is matched after the Service rewrites the destination).
+# the host and port the cluster's nodes can reach the gateway on. Put the
+# same address in the ipBlock of sandbox-namespace.yaml's NetworkPolicy, and
+# add the port there too if it is not 8081 (the policy is matched after the
+# Service rewrites the destination).
 apiVersion: v1
 kind: Service
 metadata:
