@@ -111,6 +111,13 @@ def _json_setting(raw: Any, kind: type, name: str) -> Any:
     return value
 
 
+def _literal(value: Any) -> str:
+    """Kubernetes expands ``$(VAR)`` in args and env values; ``$$(`` is its
+    escape for a literal ``$(`` — without it a task prompt containing e.g.
+    ``$(WORKSPACE)`` would be rewritten."""
+    return str(value).replace("$(", "$$(")
+
+
 def _skip_unsafe(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
     """``tarfile`` "data" filter that drops (instead of aborting on) members
     an agent-written workspace can legitimately contain but that must not be
@@ -140,10 +147,16 @@ class KubernetesRuntime(SandboxRuntime):
         pod_start_timeout: float = 600.0,
         artifact_root: str | Path | None = None,
         state_dir: str | Path | None = None,
+        host_data_root: str | Path | None = None,
     ) -> None:
-        super().__init__(artifact_root=artifact_root, state_dir=state_dir)
-        # Bind-mount path translation is a Docker concern.
-        self.host_data_root = None
+        # host_data_root is unused by pods but kept: exec scoring and
+        # previews still bind-mount artifacts into local Docker containers
+        # through this runtime's ``to_host_path``.
+        super().__init__(
+            artifact_root=artifact_root,
+            state_dir=state_dir,
+            host_data_root=host_data_root,
+        )
         self.namespace = namespace
         self.kubectl = kubectl
         self.context = context or None
@@ -287,11 +300,11 @@ class KubernetesRuntime(SandboxRuntime):
             **base,
             "name": AGENT,
             "workingDir": "/workspace",
-            "env": [{"name": k, "value": str(v)} for k, v in env.items()],
+            "env": [{"name": k, "value": _literal(v)} for k, v in env.items()],
             "volumeMounts": [workspace, {**packs, "readOnly": True}],
         }
         if spec.cmd:
-            agent["args"] = [str(part) for part in spec.cmd]
+            agent["args"] = [_literal(part) for part in spec.cmd]
         if self.resources:
             agent["resources"] = self.resources
         pod_spec: dict[str, Any] = {
@@ -405,6 +418,15 @@ class KubernetesRuntime(SandboxRuntime):
 
     def spawn(self, spec: SandboxSpec) -> SpawnResult:
         name = self.container_name(spec.sandbox_id)
+        # remove() deletes without waiting; a re-spawn under the same id
+        # (judge retries) may find the old pod still terminating.
+        old = self._pod(name)
+        if old is not None and (old.get("metadata") or {}).get("deletionTimestamp"):
+            self._kubectl(
+                ["wait", "--for=delete", f"pod/{name}", "--timeout=120s"],
+                check=False,
+                timeout=150,
+            )
         if self._container_exists(name):
             raise RuntimeError(
                 f"refusing to spawn: pod {name!r} already exists "
@@ -689,4 +711,5 @@ def build_runtime(settings: Any) -> SandboxRuntime:
             getattr(settings, "K8S_POD_START_TIMEOUT_SECONDS", 600) or 600
         ),
         artifact_root=settings.ARTIFACT_ROOT,
+        host_data_root=getattr(settings, "HOST_DATA_ROOT", "") or None,
     )

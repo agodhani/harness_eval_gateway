@@ -201,3 +201,19 @@ def test_build_runtime_kubernetes(tmp_path: Path) -> None:
 def test_build_runtime_rejects_bad_config(tmp_path: Path, kw, match) -> None:
     with pytest.raises(ValueError, match=match):
         build_runtime(_settings(tmp_path, **kw))
+
+
+def test_pod_manifest_keeps_dollar_paren_literal(tmp_path: Path) -> None:
+    pod = _runtime(tmp_path).pod_manifest(
+        _spec(tmp_path, env={"TASK": "echo $(WORKSPACE)"}, cmd=["run", "ls $(WORKSPACE)"])
+    )
+    agent = pod["spec"]["containers"][0]
+    assert agent["args"] == ["run", "ls $$(WORKSPACE)"]
+    assert {"name": "TASK", "value": "echo $$(WORKSPACE)"} in agent["env"]
+
+
+def test_keeps_host_data_root_for_local_docker_mounts(tmp_path: Path) -> None:
+    rt = _runtime(tmp_path, host_data_root="/srv/heg/data")
+    assert rt.to_host_path(tmp_path / "artifacts" / "r" / "s") == Path(
+        "/srv/heg/data/artifacts/r/s"
+    )

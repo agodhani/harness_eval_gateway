@@ -161,3 +161,24 @@ def test_exit_code_and_run_label_cleanup(
     assert _wait(runtime, spec.sandbox_id, "exited")["exit_code"] == 3
     assert runtime.remove_run_containers(spec.run_id) == 1
     _wait(runtime, spec.sandbox_id, "missing", 90)
+
+
+def test_respawn_under_the_same_id_waits_for_the_old_pod(
+    runtime: KubernetesRuntime, tmp_path: Path
+) -> None:
+    """Judge retries reuse the sandbox id: remove() doesn't wait, so spawn
+    must outlast the old pod's termination. Also: ``$(VAR)`` stays literal."""
+    spec = _spec(runtime, tmp_path, cmd=["sh", "-c", "echo 'lit=$(WORKSPACE)'; sleep 600"])
+    sid = spec.sandbox_id
+    try:
+        runtime.spawn(spec)
+        _wait(runtime, sid, "running")
+        deadline = time.monotonic() + 30
+        while "lit=$(WORKSPACE)" not in runtime.logs(sid):
+            assert time.monotonic() < deadline, runtime.logs(sid)
+            time.sleep(0.5)
+        runtime.remove(sid)
+        runtime.spawn(spec)
+        _wait(runtime, sid, "running")
+    finally:
+        runtime.remove(sid)
