@@ -20,6 +20,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api.deps import get_db
@@ -87,7 +88,18 @@ def save_run_template(
         row = RunTemplate(name=body.name, description=body.description, spec=spec)
         session.add(row)
         response.status_code = status.HTTP_201_CREATED
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        # Lost a race with another save of the same name.
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "name_conflict",
+                "message": f"a run template named {body.name!r} already exists",
+            },
+        ) from exc
     session.refresh(row)
     return RunTemplateOut.model_validate(row)
 
