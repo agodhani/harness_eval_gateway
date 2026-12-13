@@ -671,6 +671,10 @@ async def _evaluate_all(
             "model": "",  # set per judge inside the panel loop below
             "gateway_base_url": settings.GATEWAY_URL,
             "session_factory": session_factory,
+            # The judge runs on the same backend as the cells (a pod under
+            # SANDBOX_BACKEND=kubernetes) — without this the evaluator
+            # falls back to a local Docker runtime.
+            "runtime": runtime,
             "timeout_seconds": timeout,
             # F7 DI knobs (accepted extras beyond the §5 contract):
             "eval_root": eval_root,
