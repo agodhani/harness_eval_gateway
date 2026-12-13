@@ -498,6 +498,32 @@ def _finalize_db(
         session.commit()
 
 
+def baseline_dir(
+    session_factory: sessionmaker[Session],
+    runtime: Any,
+    run_id: uuid.UUID,
+    harness_config: dict[str, Any] | None,
+) -> Path | None:
+    """What a cell's workspace started from — the reference "did it change
+    anything?" checks diff against. A follow-up turn starts from the
+    previous turn's artifact; a seeded first turn from the run's task-input
+    seed; anything else from an empty workspace (None)."""
+    hc = harness_config or {}
+    follow_up = hc.get("follow_up")
+    if follow_up:
+        try:
+            parent_id = uuid.UUID(str(follow_up["parent_sandbox_id"]))
+        except (KeyError, TypeError, ValueError):
+            return None
+        prev = _load_sandbox(session_factory, parent_id)
+        if prev is not None and prev.artifact_path:
+            return Path(prev.artifact_path) / "workspace"
+        return None
+    if hc.get("seed_sha"):
+        return Path(runtime.state_dir).parent / "seeds" / str(run_id) / "content"
+    return None
+
+
 async def finalize_sandbox(
     *,
     session_factory: sessionmaker[Session],
@@ -525,19 +551,11 @@ async def finalize_sandbox(
             log.warning("finalize: artifact sizing failed for %s", sid, exc_info=True)
         try:
             sb = _load_sandbox(session_factory, sandbox_id)
-            seed_dir = None
-            hc = (sb.harness_config or {}) if sb is not None else {}
-            if hc.get("follow_up"):
-                # A follow-up turn starts from the previous turn's artifact:
-                # "empty" means it changed nothing relative to that.
-                prev = _load_sandbox(
-                    session_factory,
-                    uuid.UUID(str(hc["follow_up"]["parent_sandbox_id"])),
-                )
-                if prev is not None and prev.artifact_path:
-                    seed_dir = Path(prev.artifact_path) / "workspace"
-            elif hc.get("seed_sha"):
-                seed_dir = Path(runtime.state_dir).parent / "seeds" / str(run_id) / "content"
+            seed_dir = (
+                baseline_dir(session_factory, runtime, run_id, sb.harness_config)
+                if sb is not None
+                else None
+            )
             empty_workspace = await asyncio.to_thread(
                 _workspace_is_empty, Path(snapshot.workspace_dir), seed_dir
             )

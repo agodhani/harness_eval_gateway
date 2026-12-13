@@ -112,6 +112,10 @@ async def test_follow_up_runs_new_turn_on_parent_workspace(
         # Parent untouched; only the new turn was judged.
         assert s.get(Sandbox, parent.id).status == "done"
         assert [c["sandbox_id"] for c in calls] == [child_id]
+        # The judge diffs the turn against what it started from — the
+        # previous turn's snapshot, not the run's task-input seed (which a
+        # run without task inputs doesn't even have).
+        assert calls[0]["seed_dir"] == Path(parent.artifact_path) / "workspace"
         assert s.scalar(
             select(Score.score).where(Score.sandbox_id == parent.id)
         ) == 5.0

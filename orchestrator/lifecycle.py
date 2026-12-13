@@ -682,8 +682,12 @@ async def _evaluate_all(
             # reasoning before scores.json; the 4096 default truncates.
             "judge_max_tokens": int(settings.EVAL_JUDGE_MAX_TOKENS),
         }
-        if not is_prompt_cell and (sb.harness_config or {}).get("seed_sha"):
-            kwargs["seed_dir"] = Path(runtime.state_dir).parent / "seeds" / str(run.id) / "content"
+        if not is_prompt_cell:
+            seed_dir = monitor.baseline_dir(
+                session_factory, runtime, run.id, sb.harness_config
+            )
+            if seed_dir is not None:
+                kwargs["seed_dir"] = seed_dir
         # One judge at a time (sequential — the eval sandbox id + staged
         # workspace are per-sandbox, not per-judge). Each judge gets its
         # own cred + retry budget; one judge's failure mustn't zero the
