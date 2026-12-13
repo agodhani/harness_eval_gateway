@@ -19,6 +19,7 @@ import { describe, test } from "node:test";
 import {
   API_BASE,
   estimateCostUsd,
+  followUpOf,
   globMatch,
   matchPriceKey,
   resolvePricePick,
@@ -243,6 +244,29 @@ describe("runExportUrl", () => {
     assert.equal(
       runExportUrl(id, "csv"),
       `${API_BASE}/api/runs/${id}/export?fmt=csv`,
+    );
+  });
+});
+
+describe("followUpOf (multi-turn sandbox rows)", () => {
+  test("first-turn rows have no follow-up", () => {
+    assert.equal(followUpOf({ adapter: "miniloop" }), null);
+    assert.equal(followUpOf(null), null);
+    assert.equal(followUpOf({ follow_up: { turn: "2" } }), null);
+  });
+
+  test("reads the turn descriptor", () => {
+    assert.deepEqual(
+      followUpOf({
+        follow_up: {
+          turn: 2,
+          parent_sandbox_id: "p",
+          root_sandbox_id: "r",
+          prompt: "add dark mode",
+          history: [],
+        },
+      }),
+      { turn: 2, parent_sandbox_id: "p", root_sandbox_id: "r", prompt: "add dark mode" },
     );
   });
 });

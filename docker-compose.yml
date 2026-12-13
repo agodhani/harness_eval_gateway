@@ -88,6 +88,22 @@ services:
       # containers at this many (extras park as queued cells until a slot
       # frees); 0 disables. Typed int — keep the :-2 default, never blank.
       SANDBOX_MAX_CONCURRENT_LOCAL: ${SANDBOX_MAX_CONCURRENT_LOCAL:-2}
+      # Multi-host scaling (deploy/k8s/README.md): "kubernetes" schedules
+      # sandboxes as pods via the kubeconfig mounted below; docker = local.
+      SANDBOX_BACKEND: ${SANDBOX_BACKEND:-docker}
+      RUN_MAX_CONCURRENT: ${RUN_MAX_CONCURRENT:-1}
+      KUBECONFIG: /kube/config
+      K8S_NAMESPACE: ${K8S_NAMESPACE:-heg-sandboxes}
+      K8S_CONTEXT: ${K8S_CONTEXT:-}
+      K8S_IMAGE_REGISTRY: ${K8S_IMAGE_REGISTRY:-}
+      K8S_IMAGE_PULL_POLICY: ${K8S_IMAGE_PULL_POLICY:-}
+      K8S_IMAGE_PULL_SECRET: ${K8S_IMAGE_PULL_SECRET:-}
+      K8S_NODE_SELECTOR: ${K8S_NODE_SELECTOR:-}
+      K8S_TOLERATIONS: ${K8S_TOLERATIONS:-}
+      K8S_CPU_REQUEST: ${K8S_CPU_REQUEST:-500m}
+      K8S_MEMORY_REQUEST: ${K8S_MEMORY_REQUEST:-1Gi}
+      K8S_CPU_LIMIT: ${K8S_CPU_LIMIT:-}
+      K8S_MEMORY_LIMIT: ${K8S_MEMORY_LIMIT:-4Gi}
       # --- Objective scoring (PR7) ---
       # Exec signal: candidate build/tests/coverage inside the locked
       # heg-exec container. 0 disables; the image is repo-built, never pulled.
@@ -115,6 +131,8 @@ services:
       - ./data:/data
       # Orchestrator spawns sandboxes via the host docker daemon.
       - /var/run/docker.sock:/var/run/docker.sock
+      # Only read when SANDBOX_BACKEND=kubernetes.
+      - ${HEG_KUBECONFIG:-/dev/null}:/kube/config:ro
     extra_hosts:
       # Docker Desktop / Linux bridge -> host gateway (needed for Ollama).
       - "host.docker.internal:host-gateway"

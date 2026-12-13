@@ -9,6 +9,10 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 # to `docker` against the mounted /var/run/docker.sock (compose).
 COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker
 
+# kubectl — only used when SANDBOX_BACKEND=kubernetes (sandbox/kubernetes.py
+# schedules sandboxes as pods instead of local containers).
+COPY --from=registry.k8s.io/kubectl:v1.31.2 /bin/kubectl /usr/local/bin/kubectl
+
 # git — task-input repo seeds (PR24) shallow-fetch public repos at
 # provisioning time (sandbox/seeds.py `_git`). slim ships without it.
 RUN apt-get update \

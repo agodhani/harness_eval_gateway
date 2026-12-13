@@ -526,7 +526,17 @@ async def finalize_sandbox(
         try:
             sb = _load_sandbox(session_factory, sandbox_id)
             seed_dir = None
-            if sb is not None and (sb.harness_config or {}).get("seed_sha"):
+            hc = (sb.harness_config or {}) if sb is not None else {}
+            if hc.get("follow_up"):
+                # A follow-up turn starts from the previous turn's artifact:
+                # "empty" means it changed nothing relative to that.
+                prev = _load_sandbox(
+                    session_factory,
+                    uuid.UUID(str(hc["follow_up"]["parent_sandbox_id"])),
+                )
+                if prev is not None and prev.artifact_path:
+                    seed_dir = Path(prev.artifact_path) / "workspace"
+            elif hc.get("seed_sha"):
                 seed_dir = Path(runtime.state_dir).parent / "seeds" / str(run_id) / "content"
             empty_workspace = await asyncio.to_thread(
                 _workspace_is_empty, Path(snapshot.workspace_dir), seed_dir

@@ -709,3 +709,35 @@ async def test_spawn_one_ungated_probe_failure_still_spawns(
     )
     assert sid is not None
     assert len(fake_runtime.spawned) == 1
+
+
+# ---------------------------------------------------------------------------
+# RUN_MAX_CONCURRENT — parallel runs on a multi-host backend
+# ---------------------------------------------------------------------------
+
+
+def test_place_run_admits_up_to_max_concurrent(session_factory, monkeypatch) -> None:
+    monkeypatch.setattr(pacing, "max_concurrent_runs", lambda: 2)
+    make_run(session_factory, status="running")
+    second = make_run(session_factory, status="rubric_review")
+    third = make_run(session_factory, status="rubric_review")
+    with session_factory() as s:
+        assert pacing.place_run(s, s.get(Run, second.id)) == "provisioning"
+        s.commit()
+    with session_factory() as s:
+        assert pacing.place_run(s, s.get(Run, third.id)) == "queued"
+        s.commit()
+    # Both slots taken → nothing to claim; one frees → the parked run goes.
+    assert pacing.claim_next_queued(session_factory) is None
+    with session_factory() as s:
+        s.get(Run, second.id).status = "done"
+        s.commit()
+    assert pacing.claim_next_queued(session_factory) == third.id
+
+
+def test_place_run_never_overtakes_a_parked_run(session_factory, monkeypatch) -> None:
+    monkeypatch.setattr(pacing, "max_concurrent_runs", lambda: 3)
+    make_run(session_factory, status="queued")
+    late = make_run(session_factory, status="rubric_review")
+    with session_factory() as s:
+        assert pacing.place_run(s, s.get(Run, late.id)) == "queued"

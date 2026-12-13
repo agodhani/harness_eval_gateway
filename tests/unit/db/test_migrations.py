@@ -48,6 +48,8 @@ def sqlite_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     yield url
     api.config.get_settings.cache_clear()
 
+RUN_TEMPLATES_REV = "a7c3e9d1f2b4"
+
 
 def _cfg() -> Config:
     """Fileless Config — the ini's only used knobs are script_location and
@@ -69,7 +71,21 @@ def _columns(url: str, table: str) -> set[str]:
 
 def test_migration_chain_single_headed() -> None:
     heads = ScriptDirectory.from_config(_cfg()).get_heads()
-    assert list(heads) == [MODEL_CHECKS_REV]
+    assert list(heads) == [RUN_TEMPLATES_REV]
+
+
+def test_run_templates_migration_round_trip(sqlite_url: str) -> None:
+    command.upgrade(_cfg(), RUN_TEMPLATES_REV)
+    assert {"id", "name", "description", "spec", "created_at", "updated_at"} <= (
+        _columns(sqlite_url, "run_templates")
+    )
+    command.downgrade(_cfg(), MODEL_CHECKS_REV)
+    engine = create_engine(sqlite_url)
+    try:
+        assert "run_templates" not in inspect(engine).get_table_names()
+    finally:
+        engine.dispose()
+    command.upgrade(_cfg(), RUN_TEMPLATES_REV)
 
 
 def test_model_checks_migration_round_trip(sqlite_url: str) -> None:

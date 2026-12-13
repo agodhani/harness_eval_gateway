@@ -1,0 +1,29 @@
+# Sandboxes always call http://gateway:8080. When the gateway runs OUTSIDE
+# the cluster (the docker-compose stack on a VM, a kind cluster on your
+# laptop), point the name at its address: replace 203.0.113.10 / 8081 with
+# the host and port the cluster's nodes can reach the gateway on.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: heg-sandboxes
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8081
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: gateway-external
+  namespace: heg-sandboxes
+  labels:
+    kubernetes.io/service-name: gateway
+addressType: IPv4
+ports:
+  - name: http
+    port: 8081
+    protocol: TCP
+endpoints:
+  - addresses: ["203.0.113.10"]

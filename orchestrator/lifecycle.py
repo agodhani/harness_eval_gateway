@@ -1158,7 +1158,7 @@ async def _await_rescore_slot(
                 )
                 or 0
             )
-        if active == 0:
+        if active < pacing.max_concurrent_runs():
             return
         if not parked:
             parked = True

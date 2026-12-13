@@ -1,0 +1,13 @@
+# Sandboxes always call http://gateway:8080. When the gateway runs in the
+# cluster (namespace `heg`, Service `gateway`), this alias makes that name
+# resolve from the sandbox namespace.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: heg-sandboxes
+spec:
+  type: ExternalName
+  externalName: gateway.heg.svc.cluster.local
+  ports:
+    - port: 8080

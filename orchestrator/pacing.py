@@ -114,6 +114,19 @@ def _aware(dt: datetime | None) -> datetime | None:
 # ---------------------------------------------------------------------------
 
 
+def max_concurrent_runs() -> int:
+    """How many runs may hold an execution slot at once
+    (``RUN_MAX_CONCURRENT``, default 1 — the single-host behaviour). Raise
+    it when sandboxes schedule onto a cluster (``SANDBOX_BACKEND=kubernetes``)
+    and the model provider can serve the parallel load."""
+    try:
+        from api.config import get_settings
+
+        return max(1, int(getattr(get_settings(), "RUN_MAX_CONCURRENT", 1) or 1))
+    except Exception:  # noqa: BLE001 — settings unavailable => safe default
+        return 1
+
+
 def place_run(session: Session, run: Run) -> str:
     """Approve-time placement: park ``run`` behind blocking work or start it.
 
@@ -123,11 +136,24 @@ def place_run(session: Session, run: Run) -> str:
     finishing and the promotion claim. Emits ``run_queued`` when parked.
     Caller owns the commit. Returns the placed status.
     """
-    ahead = session.scalar(
-        select(func.count(Run.id)).where(
-            Run.id != run.id, Run.status.in_(BLOCKING_RUN_STATES)
+    active = int(
+        session.scalar(
+            select(func.count(Run.id)).where(
+                Run.id != run.id, Run.status.in_(ACTIVE_RUN_STATES)
+            )
         )
+        or 0
     )
+    parked = int(
+        session.scalar(
+            select(func.count(Run.id)).where(
+                Run.id != run.id, Run.status == "queued"
+            )
+        )
+        or 0
+    )
+    # Park behind queued runs (FIFO) or when every slot is taken.
+    ahead = active + parked if parked or active >= max_concurrent_runs() else 0
     if ahead:
         state_machine.transition(session, run, "queued")
         emit(
@@ -157,7 +183,7 @@ def claim_next_queued(session_factory: sessionmaker[Session]) -> uuid.UUID | Non
         active = session.scalar(
             select(func.count(Run.id)).where(Run.status.in_(ACTIVE_RUN_STATES))
         )
-        if active:
+        if int(active or 0) >= max_concurrent_runs():
             return None
         nxt = session.execute(
             select(Run)
