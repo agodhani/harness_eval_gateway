@@ -50,6 +50,7 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
 | F35 | Kubernetes sandbox backend + parallel runs | ✅ | `sandbox/kubernetes.py`, `orchestrator/pacing.py` (`max_concurrent_runs`), `deploy/k8s/` | `tests/unit/sandbox/test_kubernetes_runtime.py`, `tests/integration/test_kubernetes_runtime.py` |
 
 AWS Bedrock: [workspace setup and usage](docs/bedrock.md) · `gateway/{bedrock,bedrock_connection}.py` · `api/routers/bedrock.py` · `web/app/bedrock/` · `tests/unit/gateway/test_bedrock.py`.
+Flightdeck bridge (optional, experimental): [setup and comparison](docs/flightdeck.md) · `api/flightdeck/{mapping,client}.py` · `api/routers/flightdeck.py` · `web/app/runs/[id]/flightdeck/` · `web/lib/flightdeck.ts` · `tests/unit/api/test_flightdeck.py` · `web/lib/flightdeck.test.ts` · `web/e2e/flightdeck.spec.ts`.
 Suite launcher: compatible Bedrock model suggestions in `web/app/suites/[slug]/SuiteDetailClient.tsx`, covered by `web/e2e/bedrock.spec.ts`.
 Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validates_only_adapters_used_by_tasks` · `tests/unit/api/test_suites.py::test_bedrock_suite_error_points_to_original_config_index`.
 

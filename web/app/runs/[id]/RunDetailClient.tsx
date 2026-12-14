@@ -18,6 +18,7 @@ import {
   deleteRun,
   addNextPrompt,
   extendBudget,
+  getFlightdeckStatus,
   followUpOf,
   getRun,
   getRunResults,
@@ -349,6 +350,20 @@ export default function RunDetailClient({ runId }: { runId: string }) {
   const [sendingNext, setSendingNext] = useState(false);
   const [nextPromptError, setNextPromptError] = useState<string | null>(null);
 
+  // Optional Flightdeck bridge — the link only shows when it is configured.
+  const [flightdeckEnabled, setFlightdeckEnabled] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    getFlightdeckStatus()
+      .then((status) => {
+        if (!cancelled) setFlightdeckEnabled(status.enabled);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const refresh = useCallback(
     async (silent = true) => {
       try {
@@ -676,6 +691,11 @@ export default function RunDetailClient({ runId }: { runId: string }) {
           <Link href={`/runs/${run.id}/analysis`} className="btn btn--sm">
             Analysis →
           </Link>
+          {flightdeckEnabled ? (
+            <Link href={`/runs/${run.id}/flightdeck`} className="btn btn--sm">
+              Flightdeck →
+            </Link>
+          ) : null}
           {isTerminal(run.status) ? (
             <>
               <button
