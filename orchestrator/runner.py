@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from db.models import Event, Rubric, Run, Sandbox, Score
 from sandbox.runtime import SandboxRuntime
 
-from . import lifecycle, pacing, state_machine
+from . import followup, lifecycle, pacing, state_machine
 from . import rubric as rubric_mod
 from .events import emit
 
@@ -79,14 +79,13 @@ def _session_factory() -> sessionmaker[Session]:
 
 
 def get_runtime() -> SandboxRuntime:
-    """Process-wide SandboxRuntime built from api settings (artifact root)."""
+    """Process-wide sandbox runtime for ``SANDBOX_BACKEND`` — Docker
+    (default) or Kubernetes pods (``sandbox/kubernetes.py``)."""
     global _runtime
     if _runtime is None:
-        settings = _settings()
-        _runtime = SandboxRuntime(
-            artifact_root=settings.ARTIFACT_ROOT,
-            host_data_root=settings.HOST_DATA_ROOT or None,
-        )
+        from sandbox.kubernetes import build_runtime
+
+        _runtime = build_runtime(_settings())
     return _runtime
 
 
@@ -205,29 +204,32 @@ async def promote_next_queued(
     queue is empty — the DB claim in :func:`pacing.claim_next_queued` is the
     single-winner gate, so concurrent/duplicate calls are safe.
     """
-    nxt: uuid.UUID | None = None
-    for attempt in range(_CLAIM_ATTEMPTS):
-        if not _accepting:
-            return
-        try:
-            nxt = pacing.claim_next_queued(session_factory)
-            break
-        except Exception:
-            if attempt + 1 >= _CLAIM_ATTEMPTS:
-                log.exception("pacing: queue claim failed")
+    # One claim per free slot — with RUN_MAX_CONCURRENT > 1 a single exit
+    # may leave room for several parked runs.
+    while True:
+        nxt: uuid.UUID | None = None
+        for attempt in range(_CLAIM_ATTEMPTS):
+            if not _accepting:
                 return
-            log.warning("pacing: queue claim failed; retrying", exc_info=True)
-            await asyncio.sleep(_CLAIM_RETRY_DELAY_SECONDS)
-    if nxt is None:
-        return
-    log.info("pacing: promoting queued run %s -> provisioning", nxt)
-    start_lifecycle_task(
-        nxt,
-        session_factory=session_factory,
-        settings=settings,
-        runtime=runtime,
-        evaluator_fn=evaluator_fn,
-    )
+            try:
+                nxt = pacing.claim_next_queued(session_factory)
+                break
+            except Exception:
+                if attempt + 1 >= _CLAIM_ATTEMPTS:
+                    log.exception("pacing: queue claim failed")
+                    return
+                log.warning("pacing: queue claim failed; retrying", exc_info=True)
+                await asyncio.sleep(_CLAIM_RETRY_DELAY_SECONDS)
+        if nxt is None:
+            return
+        log.info("pacing: promoting queued run %s -> provisioning", nxt)
+        start_lifecycle_task(
+            nxt,
+            session_factory=session_factory,
+            settings=settings,
+            runtime=runtime,
+            evaluator_fn=evaluator_fn,
+        )
 
 
 def start_rescore_task(
@@ -300,6 +302,44 @@ async def _rescore_then_promote(
             runtime=runtime,
             evaluator_fn=evaluator_fn,
         )
+
+
+def start_follow_up_task(
+    run_id: uuid.UUID,
+    sandbox_id: uuid.UUID,
+    *,
+    session_factory: sessionmaker[Session] | None = None,
+    settings: Any | None = None,
+    runtime: SandboxRuntime | None = None,
+    evaluator_fn: Any | None = None,
+) -> asyncio.Task[None]:
+    """Register a follow-up turn ("Add next prompt") for ``sandbox_id`` —
+    the row ``followup.prepare`` inserted. One per run at a time: the run
+    is ``running`` from the request tx, which the API's status check
+    rejects, so the ``follow_up`` kind never needs to dedupe."""
+    sf = session_factory or _session_factory()
+    st = settings or _settings()
+    rt = runtime or get_runtime()
+
+    async def _go() -> None:
+        try:
+            await followup.run_follow_up(
+                run_id,
+                sandbox_id,
+                session_factory=sf,
+                runtime=rt,
+                settings=st,
+                evaluator_fn=evaluator_fn,
+            )
+        finally:
+            await promote_next_queued(
+                session_factory=sf,
+                settings=st,
+                runtime=rt,
+                evaluator_fn=evaluator_fn,
+            )
+
+    return _track("follow_up", run_id, _go)
 
 
 async def release_run_slot() -> None:
@@ -384,40 +424,44 @@ def _fail_run_and_sandboxes(
     ``rescore_requested``/``rescore_started`` checkpoints (emitted in the
     same transaction as the terminal → evaluating transition) mark a
     re-score pass; first-pass evals carry no marker and still fail,
-    partial scores included.
+    partial scores included. A follow-up turn (``follow_up_requested``)
+    gets the same rescue — its own sandbox still lands failed/error.
     """
     with session_factory() as session:
         run = session.get(Run, run_id)
         rescued = False
         if run is not None and run.status not in state_machine.RUN_TERMINAL:
             to_status = "failed"
+            # A follow-up turn ("Add next prompt") only ever starts from a
+            # terminal run, so its marker means the same thing in any
+            # non-terminal status; re-score markers only count mid-eval.
+            marker_stages = ["follow_up_requested"]
             if run.status == "evaluating":
-                rescore_pass = (
-                    session.execute(
-                        select(Event.id)
-                        .where(
-                            Event.run_id == run_id,
-                            Event.type == "checkpoint",
-                            Event.payload["stage"]
-                            .as_string()
-                            .in_(("rescore_requested", "rescore_started")),
-                        )
-                        .limit(1)
-                    ).first()
-                    is not None
-                )
-                if rescore_pass:
-                    scores = int(
-                        session.execute(
-                            select(func.count(Score.id))
-                            .select_from(Score)
-                            .join(Sandbox, Score.sandbox_id == Sandbox.id)
-                            .where(Sandbox.run_id == run_id)
-                        ).scalar_one()
+                marker_stages += ["rescore_requested", "rescore_started"]
+            later_pass = (
+                session.execute(
+                    select(Event.id)
+                    .where(
+                        Event.run_id == run_id,
+                        Event.type == "checkpoint",
+                        Event.payload["stage"].as_string().in_(marker_stages),
                     )
-                    if scores > 0:
-                        to_status = "done"
-                        rescued = True
+                    .limit(1)
+                ).first()
+                is not None
+            )
+            if later_pass:
+                scores = int(
+                    session.execute(
+                        select(func.count(Score.id))
+                        .select_from(Score)
+                        .join(Sandbox, Score.sandbox_id == Sandbox.id)
+                        .where(Sandbox.run_id == run_id)
+                    ).scalar_one()
+                )
+                if scores > 0:
+                    to_status = "done"
+                    rescued = True
             try:
                 state_machine.transition(session, run, to_status)
             except state_machine.InvalidTransition:
@@ -448,7 +492,7 @@ def _fail_run_and_sandboxes(
                 payload={
                     "stage": "startup_sweep",
                     "message": (
-                        "run was mid-rescore at api restart — done via existing scores"
+                        "run was mid-rescore/follow-up at api restart — done via existing scores"
                         if rescued
                         else "run was mid-flight at api restart — marked failed"
                     ),

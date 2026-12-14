@@ -16,8 +16,10 @@ import {
   CANCELLABLE_RUN_STATUSES,
   DEFAULT_BUDGETS,
   deleteRun,
+  addNextPrompt,
   extendBudget,
   getFlightdeckStatus,
+  followUpOf,
   getRun,
   getRunResults,
   runModels,
@@ -342,6 +344,11 @@ export default function RunDetailClient({ runId }: { runId: string }) {
   const [savePresetOpen, setSavePresetOpen] = useState(false);
   // F30 — sandbox ids with an extend_budget POST in flight.
   const [extending, setExtending] = useState<Set<string>>(new Set());
+  // Multi-turn — the sandbox whose "Add next prompt" form is open.
+  const [nextPromptFor, setNextPromptFor] = useState<string | null>(null);
+  const [nextPromptText, setNextPromptText] = useState("");
+  const [sendingNext, setSendingNext] = useState(false);
+  const [nextPromptError, setNextPromptError] = useState<string | null>(null);
 
   // Optional Flightdeck bridge — the link only shows when it is configured.
   const [flightdeckEnabled, setFlightdeckEnabled] = useState(false);
@@ -487,6 +494,25 @@ export default function RunDetailClient({ runId }: { runId: string }) {
         next.delete(sid);
         return next;
       });
+    }
+  }
+
+  /** Multi-turn — start a follow-up turn on a finished cell's workspace.
+   * The run flips back to running, which restarts the status poll. */
+  async function sendNextPrompt() {
+    const text = nextPromptText.trim();
+    if (!nextPromptFor || !text || sendingNext) return;
+    setSendingNext(true);
+    setNextPromptError(null);
+    try {
+      await addNextPrompt(nextPromptFor, text);
+      setNextPromptFor(null);
+      setNextPromptText("");
+      await refresh(true);
+    } catch (err) {
+      setNextPromptError(errMsg(err, "Could not start the next prompt."));
+    } finally {
+      setSendingNext(false);
     }
   }
 
@@ -848,6 +874,7 @@ export default function RunDetailClient({ runId }: { runId: string }) {
                       <th>Budget</th>
                       <th>Terminal reason</th>
                       <th>Finished</th>
+                      <th>Next turn</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -860,8 +887,16 @@ export default function RunDetailClient({ runId }: { runId: string }) {
                         : [];
                       const terminal =
                         s.status === "done" || s.status === "failed";
+                      const followUp = followUpOf(hc);
+                      // A next prompt needs a finished run and a stored
+                      // workspace to continue (prompt cells have none).
+                      const canContinue =
+                        (run.status === "done" || run.status === "failed") &&
+                        terminal &&
+                        Boolean(s.artifact_path) &&
+                        adapter !== "prompt";
                       return (
-                        <tr key={s.id}>
+                        <tr key={s.id} data-testid={`sandbox-row-${s.id}`}>
                           <td className="num">
                             <Link href={`/runs/${run.id}/timeline?sandbox=${s.id}`} title={s.id}>
                               {shortId(s.id)}
@@ -875,6 +910,14 @@ export default function RunDetailClient({ runId }: { runId: string }) {
                           <td>
                             <div className="row" style={{ gap: "0.35rem" }}>
                               <Badge tone="outline">{adapter}</Badge>
+                              {followUp ? (
+                                <Badge
+                                  tone="teal"
+                                  title={`Follow-up on ${shortId(followUp.parent_sandbox_id)}: ${followUp.prompt}`}
+                                >
+                                  turn {followUp.turn}
+                                </Badge>
+                              ) : null}
                               {typeof hc.model === "string" && hc.model ? (
                                 <Badge tone="teal" title="participant model">
                                   {hc.model}
@@ -973,6 +1016,24 @@ export default function RunDetailClient({ runId }: { runId: string }) {
                             )}
                           </td>
                           <td className="num faint">{formatTs(s.finished_at)}</td>
+                          <td>
+                            {canContinue ? (
+                              <button
+                                type="button"
+                                className="btn btn--sm"
+                                title="Continue this sandbox's workspace with a follow-up prompt — runs as a new turn and is scored on its own."
+                                onClick={() => {
+                                  setNextPromptFor(s.id);
+                                  setNextPromptText("");
+                                  setNextPromptError(null);
+                                }}
+                              >
+                                Add next prompt
+                              </button>
+                            ) : (
+                              <span className="faint">—</span>
+                            )}
+                          </td>
                         </tr>
                       );
                     })}
@@ -980,6 +1041,54 @@ export default function RunDetailClient({ runId }: { runId: string }) {
                 </table>
               </div>
             )}
+            {nextPromptFor ? (
+              <div
+                className="stack"
+                style={{ gap: "0.5rem", marginTop: "0.75rem" }}
+                data-testid="next-prompt-form"
+              >
+                <label htmlFor="next-prompt-text" style={{ fontWeight: 600 }}>
+                  Next prompt for{" "}
+                  {run.sandboxes.find((x) => x.id === nextPromptFor)?.name ??
+                    shortId(nextPromptFor)}
+                </label>
+                <div className="faint">
+                  Starts a new turn on a copy of this sandbox&apos;s workspace
+                  with the same harness and model. The earlier turn and its
+                  scores stay as they are.
+                </div>
+                <textarea
+                  id="next-prompt-text"
+                  className="textarea"
+                  rows={4}
+                  autoFocus
+                  placeholder="e.g. Add a dark mode toggle and keep the existing tests passing."
+                  value={nextPromptText}
+                  onChange={(e) => setNextPromptText(e.target.value)}
+                />
+                {nextPromptError ? (
+                  <ErrorNote title="Next prompt">{nextPromptError}</ErrorNote>
+                ) : null}
+                <div className="row" style={{ gap: "0.5rem" }}>
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    disabled={sendingNext || !nextPromptText.trim()}
+                    onClick={() => void sendNextPrompt()}
+                  >
+                    {sendingNext ? "Starting…" : "Run next prompt"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    disabled={sendingNext}
+                    onClick={() => setNextPromptFor(null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </Card>
         </div>
 

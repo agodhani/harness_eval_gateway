@@ -808,6 +808,51 @@ export function extendBudget(
   });
 }
 
+/** POST /api/sandboxes/{id}/next_prompt response — the new turn's row. */
+export interface NextPromptOut {
+  run_id: string;
+  sandbox_id: string;
+  parent_sandbox_id: string;
+  turn: number;
+  name: string | null;
+}
+
+/** Multi-turn: continue a finished sandbox with a follow-up prompt. A new
+ * sandbox (turn N+1) starts on a copy of this one's workspace snapshot
+ * with the same harness config; the run goes running → evaluating → done
+ * again and the turn is scored on its own. 409 while a run is executing. */
+export function addNextPrompt(
+  sandboxId: string,
+  prompt: string,
+): Promise<NextPromptOut> {
+  return request<NextPromptOut>(`/api/sandboxes/${sandboxId}/next_prompt`, {
+    method: "POST",
+    body: JSON.stringify({ prompt }),
+  });
+}
+
+/** `harness_config.follow_up` on a follow-up turn's sandbox row. */
+export interface FollowUpInfo {
+  turn: number;
+  parent_sandbox_id: string;
+  root_sandbox_id: string;
+  prompt: string;
+}
+
+/** The follow-up descriptor of a sandbox row, or null for a first turn. */
+export function followUpOf(
+  harnessConfig: Record<string, unknown> | null | undefined,
+): FollowUpInfo | null {
+  const fu = harnessConfig?.follow_up as Partial<FollowUpInfo> | undefined;
+  if (!fu || typeof fu !== "object" || typeof fu.turn !== "number") return null;
+  return {
+    turn: fu.turn,
+    parent_sandbox_id: String(fu.parent_sandbox_id ?? ""),
+    root_sandbox_id: String(fu.root_sandbox_id ?? ""),
+    prompt: String(fu.prompt ?? ""),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // uploads (PR24 — task-input archives)
 // ---------------------------------------------------------------------------
@@ -2034,6 +2079,44 @@ export function updatePreset(slug: string, body: PresetUpdate): Promise<TaskPres
 
 export function deletePreset(slug: string): Promise<void> {
   return request<void>(`/api/presets/${encodeURIComponent(slug)}`, {
+    method: "DELETE",
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Saved run templates — named submit-form specs (no auth)
+// ---------------------------------------------------------------------------
+
+export interface RunTemplate {
+  id: string;
+  name: string;
+  description: string;
+  /** ResubmitSpec-shaped (lib/resubmit.ts) — validate with specFromTemplate. */
+  spec: Record<string, unknown>;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export function listRunTemplates(): Promise<RunTemplate[]> {
+  return request<RunTemplate[]>("/api/run-templates");
+}
+
+/** Save the spec under `name`; a taken name 409s (detail.code
+ * "name_conflict") unless `overwrite` replaces it. */
+export function saveRunTemplate(body: {
+  name: string;
+  description?: string;
+  spec: unknown;
+  overwrite?: boolean;
+}): Promise<RunTemplate> {
+  return request<RunTemplate>("/api/run-templates", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function deleteRunTemplate(id: string): Promise<void> {
+  return request<void>(`/api/run-templates/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
 }

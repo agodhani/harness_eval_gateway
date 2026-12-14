@@ -1,0 +1,100 @@
+# Sandbox namespace for SANDBOX_BACKEND=kubernetes: where sandbox pods run,
+# who may create them, how they reach the gateway, and the egress lockdown.
+#
+#   kubectl apply -f deploy/k8s/sandbox-namespace.yaml
+#
+# Then point the `gateway` Service at your gateway — see README.md here.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: heg-sandboxes
+  labels:
+    # Sandboxes run untrusted agent code: no privileged pods, no host access.
+    pod-security.kubernetes.io/enforce: baseline
+---
+# Identity for a control plane running IN the cluster (the api Deployment
+# uses this ServiceAccount). A control plane outside the cluster binds the
+# same Role to its own user/role instead.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: heg-orchestrator
+  namespace: heg-sandboxes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: heg-sandbox-runtime
+  namespace: heg-sandboxes
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "list", "delete", "deletecollection"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: heg-sandbox-runtime
+  namespace: heg-sandboxes
+subjects:
+  - kind: ServiceAccount
+    name: heg-orchestrator
+    namespace: heg-sandboxes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: heg-sandbox-runtime
+---
+# Egress lockdown (the internal Docker network's job locally): sandbox pods
+# may talk to cluster DNS and the gateway port — nothing else, in or out.
+# Needs a CNI that enforces NetworkPolicy (EKS: the VPC CNI's network policy
+# agent, or Calico/Cilium).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: heg-sandbox-egress
+  namespace: heg-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: heg-sandbox
+  policyTypes: ["Ingress", "Egress"]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # The gateway, wherever the `gateway` Service resolves to. Policies are
+    # enforced AFTER the Service rewrites the destination, so the port that
+    # must be allowed is the gateway's real listening port: 8080 in-cluster,
+    # 8081 for the docker-compose gateway (gateway-external.yaml). If yours
+    # differs, add it here. `to:` limits those ports to the gateway itself:
+    # the `heg` namespace for an in-cluster gateway, and the external
+    # gateway's address — EDIT the ipBlock to the same address as
+    # gateway-external.yaml (or delete the entry you don't use).
+    # Some CNIs (AWS VPC CNI's network policy agent) check the destination
+    # BEFORE the Service rewrite: if pods can't reach an external gateway
+    # there, also allow the Service's own address on 8080 — add an ipBlock
+    # for `kubectl -n heg-sandboxes get svc gateway -o jsonpath='{.spec.clusterIP}'`/32.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: heg
+        - ipBlock:
+            cidr: 203.0.113.10/32
+      ports:
+        - { protocol: TCP, port: 8080 }
+        - { protocol: TCP, port: 8081 }

@@ -21,7 +21,7 @@ from api.deps import get_db
 from api.schemas import SandboxBudgetOut
 from db.models import Sandbox
 from gateway import metering
-from orchestrator import provision, state_machine
+from orchestrator import followup, provision, runner, state_machine
 from orchestrator.events import emit
 
 router = APIRouter(prefix="/api/sandboxes", tags=["sandboxes"])
@@ -135,3 +135,62 @@ def extend_budget(
             else None,
         ),
     )
+
+
+class NextPromptIn(BaseModel):
+    """``POST .../next_prompt`` body — the follow-up instruction."""
+
+    prompt: str = Field(min_length=1, max_length=100_000)
+
+    @model_validator(mode="after")
+    def _strip(self) -> NextPromptIn:
+        self.prompt = self.prompt.strip()
+        if not self.prompt:
+            raise ValueError("prompt must not be blank")
+        return self
+
+
+class NextPromptOut(BaseModel):
+    run_id: uuid.UUID
+    sandbox_id: uuid.UUID
+    parent_sandbox_id: uuid.UUID
+    turn: int
+    name: str | None = None
+
+
+@router.post(
+    "/{sandbox_id}/next_prompt",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=NextPromptOut,
+)
+async def next_prompt(
+    sandbox_id: uuid.UUID, body: NextPromptIn, session: DbSession
+) -> NextPromptOut:
+    """Multi-turn: continue a finished sandbox with a follow-up prompt.
+
+    Starts a NEW sandbox (turn N+1) on a copy of this sandbox's workspace
+    snapshot, running the same harness config with ``prompt``; the turn is
+    monitored, snapshotted and scored against the run's approved rubric
+    like any cell. The run goes ``running → evaluating → done`` again.
+    409 while the run (or another run holding the slot) is still active.
+    """
+    sb = session.get(Sandbox, sandbox_id)
+    if sb is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="sandbox not found"
+        )
+    try:
+        child = followup.prepare(session, sb, body.prompt)
+    except followup.FollowUpError as exc:
+        session.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    session.commit()
+    out = NextPromptOut(
+        run_id=child.run_id,
+        sandbox_id=child.id,
+        parent_sandbox_id=sandbox_id,
+        turn=followup.turn_of(child.harness_config),
+        name=child.name,
+    )
+    runner.start_follow_up_task(child.run_id, child.id)
+    return out

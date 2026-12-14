@@ -331,7 +331,15 @@ def test_bedrock_budgets_the_same_cap_it_sends(connected, monkeypatch, stream):
     aws.converse.side_effect = AssertionError("must not invoke AWS over budget")
     aws.converse_stream.side_effect = AssertionError("must not invoke AWS over budget")
     monkeypatch.setattr(Credentials, "client", lambda *args, **kwargs: aws)
-    monkeypatch.setattr(main, "_tokens_used", lambda _: 0)
+    monkeypatch.setattr(
+        main,
+        "_budget_reads",
+        lambda *_: (
+            {"added_tokens": 0, "added_cost_usd": 0.0, "extensions": 0, "warned": set()},
+            0,
+            None,
+        ),
+    )
     token = mint_cred(run_id="de000000-0000-4000-8000-000000000001",
                       sandbox_id=None, secret=deps.get_settings().GATEWAY_CRED_SECRET,
                       max_tokens=10)

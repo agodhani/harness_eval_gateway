@@ -45,6 +45,9 @@ Status legend: 🔲 planned · 🚧 in progress · ✅ working
 | F30 | Local-run sandbox pacing + budget resilience (queued sandbox status for all-local runs, live `extend_budget`/auto_extend via append-only events, ~80% budget warnings, 500k default budget) | ✅ | `orchestrator/pacing.py` (`local_sandbox_cap`, `claim_queued_sandbox`), `orchestrator/provision.py` (`queue_sandbox`, `spawn_queued`, `_launch`), `orchestrator/lifecycle.py` (`_watch_cells_paced`), `gateway/metering.py` (`budget_state*`, `usage_by_sandbox`), `gateway/main.py` (`_budget_gate`), `orchestrator/monitor.py`, `api/routers/sandboxes.py`, `api/routers/runs.py` (`sandbox_pacing_cap`, per-cell `budget`), `web/app/runs/[id]/RunDetailClient.tsx` | `tests/unit/orchestrator/test_sandbox_pacing.py`, `test_monitor.py` (F30 section), `tests/unit/gateway/test_proxy.py` (F30 section), `tests/unit/api/test_sandboxes.py` |
 | F31 | Timeline compare-mode clock toggle (absolute wall clock vs per-cell relative t+0 — progress-rate comparison across staggered starts) | ✅ | `web/lib/timelineModes.ts`, `web/app/runs/[id]/timeline/{TimelineClient,EventRow,SplitTimeline}.tsx`, `web/components/RunConsoleLive.tsx`, `web/app/globals.css` (`.evc-ev__t`) | `web/lib/timelineModes.test.ts` |
 | F32 | Judge quality: panel scoring + human override + blind A/B votes (`evaluator_models` 1–3 judge panel, per-judge score rows merged to mean+spread, human-score override winning its cell, anonymized pair sessions + dimension votes feeding win/loss + judge-agreement roll-ups, same-model warning based on actual participant cells) | ✅ | `api/schemas.py`, `api/routers/{runs,results}.py`, `api/modelcheck.py`, `orchestrator/{lifecycle,matrix}.py`, `evaluator/evaluate.py`, `db/models.py` (`Score.judge_model/source/note`, `PairwiseVote`) + migration `c7a9e1b3d5f2`, `web/lib/{api,modelRows,resubmit}.ts`, `web/app/submit/page.tsx`, `web/app/runs/[id]/RunDetailClient.tsx`, `web/app/runs/[id]/results/{ResultsClient,PairReview}.tsx` | `tests/unit/api/test_runs.py`, `test_results.py`, `test_modelcheck.py`, `tests/unit/orchestrator/test_lifecycle.py`, `test_rescore.py`, `tests/unit/evaluator/test_evaluate.py`, `tests/unit/db/test_migrations.py`, `web/lib/{modelRows,resubmit}.test.ts` |
+| F33 | Multi-turn runs: "Add next prompt" on a finished sandbox | ✅ | `orchestrator/followup.py`, `api/routers/sandboxes.py` (`next_prompt`), `web/app/runs/[id]/RunDetailClient.tsx` | `tests/unit/orchestrator/test_followup.py`, `web/e2e/templates-and-turns.spec.ts` |
+| F34 | Saved run templates (shared, no auth) | ✅ | `api/routers/run_templates.py`, `db/migrations/versions/a7c3e9d1f2b4_run_templates.py`, `web/components/RunTemplatesBar.tsx` | `tests/unit/api/test_run_templates.py`, `web/e2e/templates-and-turns.spec.ts` |
+| F35 | Kubernetes sandbox backend + parallel runs | ✅ | `sandbox/kubernetes.py`, `orchestrator/pacing.py` (`max_concurrent_runs`), `deploy/k8s/` | `tests/unit/sandbox/test_kubernetes_runtime.py`, `tests/integration/test_kubernetes_runtime.py` |
 
 AWS Bedrock: [workspace setup and usage](docs/bedrock.md) · `gateway/{bedrock,bedrock_connection}.py` · `api/routers/bedrock.py` · `web/app/bedrock/` · `tests/unit/gateway/test_bedrock.py`.
 Flightdeck bridge (optional, experimental): [setup and comparison](docs/flightdeck.md) · `api/flightdeck/{mapping,client}.py` · `api/routers/flightdeck.py` · `web/app/runs/[id]/flightdeck/` · `web/lib/flightdeck.ts` · `tests/unit/api/test_flightdeck.py` · `web/lib/flightdeck.test.ts` · `web/e2e/flightdeck.spec.ts`.
@@ -241,9 +244,15 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
   the lookup, so a replay 429s at the same point the live run did. Only
   complete 2xx responses are stored; `count_tokens`/`/v1/models` bypass the
   cache; cache failures degrade to a miss (never a proxy 5xx).
+  **Hot-path overhead:** upstream and event-ingest HTTP go through pooled
+  keep-alive clients (`http_pool.shared_client`, one per event loop + target
+  config, cookie-less because every cred shares them, closed on gateway
+  shutdown) instead of a fresh `httpx.AsyncClient` per call, and the budget
+  gate does its reads (`_budget_reads`: budget state + run total + sandbox
+  total) on one DB session / one thread hop.
 - **Where:** `gateway/` (`main.py`, `cache.py`, `creds.py`, `metering.py`,
-  `deps.py`, `config.py`, `mint_cred.py` CLI), compose service `gateway`
-  (:8081→8080)
+  `deps.py`, `http_pool.py`, `config.py`, `mint_cred.py` CLI), compose
+  service `gateway` (:8081→8080)
 - **Verify:**
   - Unit: `tests/unit/gateway/` (creds, metering, proxy — hermetic; protocol
     pass-throughs + SSE usage normalization covered; stream retry + client-
@@ -259,7 +268,10 @@ Suite API validation: `tests/unit/api/test_suites.py::test_bedrock_suite_validat
     lookup/store failure degradation),
     `test_speed_metrics.py` (PR30 ttft_ms/total_ms/tokens_per_sec on
     buffered + streamed llm_response payloads, first-byte shim, replay →
-    null rate)
+    null rate),
+    `test_http_pool.py` (client reuse per target, per-loop + per-config
+    isolation, no cookie persistence across callers, shutdown close,
+    ingest POSTs sharing one client)
   - Manual: mint cred (`uv run python -m gateway.mint_cred`) →
     `curl localhost:8081/v1/chat/completions` → completion + event rows
   - M2 e2e proven: sandbox→gateway→Ollama→events (see run
@@ -2523,6 +2535,69 @@ as `sandboxes[].model_checks`. Implementation: `scoring/{model_checks,a2ui}.py`,
 `web/components/ModelChecksEditor.tsx`. Covered by
 `tests/unit/scoring/test_model_checks.py`, preset/results/lifecycle tests, and
 `web/lib/modelChecks.test.ts`.
+
+### F33 — Multi-turn runs ("Add next prompt") ✅
+
+Continue a finished sandbox with a follow-up prompt. On run detail, every
+finished sandboxed cell of a `done`/`failed` run has an **Add next prompt**
+button; submitting starts a new turn.
+
+- **API:** `POST /api/sandboxes/{id}/next_prompt` `{prompt}` → 202 with the
+  new turn's sandbox id. 409 when the run or sandbox is not finished, the
+  cell is a prompt cell or has no workspace snapshot, the 10-turn limit is
+  reached, or other runs fill the execution slots.
+- **Behaviour:** respawn from snapshot — a new `Sandbox` row
+  (`<cell> · turn N`, `harness_config.follow_up`) seeded from the previous
+  turn's artifact workspace, same harness/model/packs, prompt = original
+  task + earlier follow-ups + new instruction. The run goes
+  `running → evaluating → done|failed` again; only the new turn is
+  evaluated. Earlier turns keep their artifacts and scores.
+- **Events:** `follow_up_requested`, `follow_up_running`,
+  `follow_up_evaluating`, `follow_up_finished` checkpoints plus the turn's
+  normal sandbox events and `stage:"seed"` (source type `follow_up`).
+- **Restart:** the startup sweep fails the interrupted turn and returns the
+  run to `done` when earlier scores exist.
+- Code: `orchestrator/followup.py`, `orchestrator/runner.py`
+  (`start_follow_up_task`), `orchestrator/state_machine.py`,
+  `api/routers/sandboxes.py`, `web/app/runs/[id]/RunDetailClient.tsx`,
+  `web/lib/api.ts` (`addNextPrompt`, `followUpOf`).
+- Verify: `uv run pytest tests/unit/orchestrator/test_followup.py`,
+  `cd web && npx playwright test templates-and-turns`.
+
+### F34 — Saved run templates ✅
+
+Save the whole submit form (prompt/preset, models, judges, harness configs,
+budgets, task inputs, trials, model checks) under a name and load it back
+later. Shared by everyone using the deployment — no auth.
+
+- **API:** `GET/POST /api/run-templates`, `GET/DELETE
+  /api/run-templates/{id}`. Names are unique case-insensitively; a duplicate
+  returns 409 unless `overwrite=true`. Specs are stored as drafts.
+- **UI:** the **Template** bar at the top of `/submit` — load, "Save as
+  template" (second save of an existing name replaces it), delete.
+- Code: `api/routers/run_templates.py`, `api/schemas.py`
+  (`RunTemplateSpec/In/Out`), `db/models.py::RunTemplate`,
+  `web/components/RunTemplatesBar.tsx`, `web/lib/resubmit.ts::validSpec`.
+- Verify: `uv run pytest tests/unit/api/test_run_templates.py
+  tests/unit/db/test_migrations.py`, `cd web && npm test`.
+
+### F35 — Kubernetes sandbox backend + parallel runs ✅
+
+`SANDBOX_BACKEND=kubernetes` runs every sandbox and judge as a pod, so large
+matrices spread across nodes (and an autoscaler can add them).
+`RUN_MAX_CONCURRENT` (default 1) sets how many runs execute at once on
+either backend. Docker stays the default. Guide and manifests:
+`deploy/k8s/README.md`.
+
+- Code: `sandbox/kubernetes.py` (`KubernetesRuntime`, `build_runtime`),
+  `api/config.py` (`K8S_*`), `orchestrator/pacing.py`,
+  `orchestrator/runner.py` (`get_runtime`, multi-slot promotion),
+  `Dockerfile` (kubectl), `docker-compose.yml`.
+- Not on Kubernetes yet: exec scoring and previews (control-plane Docker).
+- Verify: `uv run pytest tests/unit/sandbox/test_kubernetes_runtime.py
+  tests/unit/orchestrator/test_pacing.py`; against a cluster (kind works):
+  `HEG_K8S_TEST_CONTEXT=kind-heg uv run pytest
+  tests/integration/test_kubernetes_runtime.py`.
 
 ## Implementation sequence
 

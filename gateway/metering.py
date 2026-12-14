@@ -24,8 +24,15 @@ from sqlalchemy.orm import Session
 from db.models import Event
 from gateway.config import GatewaySettings, get_settings
 from gateway.creds import CredClaims
+from gateway.http_pool import shared_client
 
 log = logging.getLogger("gateway.metering")
+
+# Idle ingest connections expire before uvicorn's 5s keep-alive timeout, so a
+# pooled connection is never reused after the control plane has closed it.
+_INGEST_LIMITS = httpx.Limits(
+    max_connections=None, max_keepalive_connections=32, keepalive_expiry=4.0
+)
 
 
 def uuid_or_none(value: str | uuid.UUID | None) -> uuid.UUID | None:
@@ -531,12 +538,12 @@ async def post_ingest_events(events: list[dict[str, Any]]) -> tuple[int, Any]:
     settings = get_settings()
     url = f"{settings.API_INGEST_URL.rstrip('/')}/api/events/ingest"
     try:
-        async with httpx.AsyncClient(timeout=settings.INGEST_TIMEOUT) as client:
-            resp = await client.post(
-                url,
-                json={"events": events},
-                headers={"X-Ingest-Token": settings.INGEST_TOKEN},
-            )
+        client = shared_client(timeout=settings.INGEST_TIMEOUT, limits=_INGEST_LIMITS)
+        resp = await client.post(
+            url,
+            json={"events": events},
+            headers={"X-Ingest-Token": settings.INGEST_TOKEN},
+        )
     except Exception as exc:  # noqa: BLE001 - report, never raise
         log.warning("ingest POST %s failed: %s", url, exc)
         return 502, {"error": {"message": f"ingest unreachable: {exc}", "type": "ingest_error"}}

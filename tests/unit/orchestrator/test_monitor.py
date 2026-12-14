@@ -891,3 +891,25 @@ async def test_auto_extend_skips_when_manually_extended(
     ]
     assert len(grants) == 1  # only the seeded manual grant — no auto pile-on
     assert grants[0]["via"] == "manual"
+
+
+def test_auto_extend_grant_uses_the_turn_allowance(session_factory) -> None:
+    """A follow-up's ceiling includes earlier turns' spend; the +50% grant is
+    of the turn's own allowance (``token_grant_base``)."""
+    from orchestrator import monitor
+
+    run = make_run(session_factory, status="running", config=run_config())
+    sb = make_sandbox(session_factory, run.id, status="running")
+    monitor._maybe_auto_extend(
+        session_factory,
+        run_id=run.id,
+        sandbox_id=sb.id,
+        budgets={"token_budget": 1990, "token_grant_base": 1000, "auto_extend": True},
+        warn_conditions={"run_tokens": True},
+        extensions=0,
+    )
+    grants = [
+        p for p in _checkpoint_payloads(session_factory, sb.id)
+        if p.get("stage") == "budget_extended"
+    ]
+    assert [g["added_tokens"] for g in grants] == [500]
