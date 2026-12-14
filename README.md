@@ -117,6 +117,13 @@ from the repo root. If Ollama is bound to the Docker bridge, set
 `OLLAMA_BASE_URL="http://$OLLAMA_HOST"` in the API environment as well.
 Run backend tests with `uv run pytest`.
 
+## Scaling out (Kubernetes)
+
+Docker on one host is the default. For larger runs, set
+`SANDBOX_BACKEND=kubernetes` to schedule each sandbox as a pod on a cluster
+(EKS, GKE, kind, ...) and raise `RUN_MAX_CONCURRENT` to execute several runs
+at once. See [deploy/k8s/README.md](deploy/k8s/README.md).
+
 ## Database migrations
 
 ```bash

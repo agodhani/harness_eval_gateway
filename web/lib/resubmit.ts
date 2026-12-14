@@ -118,39 +118,42 @@ export function consumeResubmit(): ResubmitSpec | null {
     const raw = sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     sessionStorage.removeItem(STORAGE_KEY);
-    const spec = JSON.parse(raw) as ResubmitSpec;
-    if (
-      !spec ||
-      typeof spec !== "object" ||
-      typeof spec.task_prompt !== "string" ||
-      (spec.preset_ref != null && typeof spec.preset_ref !== "string") ||
-      !Array.isArray(spec.models) ||
-      !spec.models.every((m) => typeof m === "string") ||
-      (spec.evaluator_model != null &&
-        typeof spec.evaluator_model !== "string") ||
-      (spec.evaluator_models != null &&
-        (!Array.isArray(spec.evaluator_models) ||
-          !spec.evaluator_models.every((m) => typeof m === "string"))) ||
-      (spec.rubric_template != null &&
-        typeof spec.rubric_template !== "string") ||
-      (spec.rubric_hint != null && typeof spec.rubric_hint !== "string") ||
-      !Array.isArray(spec.harness_configs) ||
-      !spec.harness_configs.every(
-        (c) =>
-          c &&
-          typeof c === "object" &&
-          typeof c.adapter === "string" &&
-          Array.isArray(c.skill_packs),
-      ) ||
-      (spec.budgets != null &&
-        (typeof spec.budgets !== "object" || Array.isArray(spec.budgets)))
-    ) {
-      return null;
-    }
-    return spec;
+    return validSpec(JSON.parse(raw));
   } catch {
     return null;
   }
+}
+
+/** Shape-check an untrusted value as a spec (sessionStorage payload or a
+ * saved run template's `spec`); null when it doesn't look like one. */
+export function validSpec(value: unknown): ResubmitSpec | null {
+  const spec = value as ResubmitSpec;
+  const bad =
+    !spec ||
+    typeof spec !== "object" ||
+    typeof spec.task_prompt !== "string" ||
+    (spec.preset_ref != null && typeof spec.preset_ref !== "string") ||
+    !Array.isArray(spec.models) ||
+    !spec.models.every((m) => typeof m === "string") ||
+    (spec.evaluator_model != null &&
+      typeof spec.evaluator_model !== "string") ||
+    (spec.evaluator_models != null &&
+      (!Array.isArray(spec.evaluator_models) ||
+        !spec.evaluator_models.every((m) => typeof m === "string"))) ||
+    (spec.rubric_template != null &&
+      typeof spec.rubric_template !== "string") ||
+    (spec.rubric_hint != null && typeof spec.rubric_hint !== "string") ||
+    !Array.isArray(spec.harness_configs) ||
+    !spec.harness_configs.every(
+      (c) =>
+        c &&
+        typeof c === "object" &&
+        typeof c.adapter === "string" &&
+        Array.isArray(c.skill_packs),
+    ) ||
+    (spec.budgets != null &&
+      (typeof spec.budgets !== "object" || Array.isArray(spec.budgets)));
+  return bad ? null : spec;
 }
 
 // ---------------------------------------------------------------------------

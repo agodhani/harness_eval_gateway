@@ -53,10 +53,12 @@ import {
 } from "@/lib/modelRows";
 import {
   consumeResubmit,
+  type ResubmitSpec,
   stageRunWarnings,
 } from "@/lib/resubmit";
 import { ComboInput } from "@/components/ComboInput";
 import { SavePresetDialog } from "@/components/SavePresetDialog";
+import { RunTemplatesBar } from "@/components/RunTemplatesBar";
 import { ModelChecksEditor } from "@/components/ModelChecksEditor";
 import { formatModelChecks, parseModelChecks } from "@/lib/modelChecks";
 import {
@@ -319,100 +321,123 @@ export default function SubmitPage() {
   // sessionStorage (too big for query params); consume it once on mount so
   // later plain visits to /submit open empty. Providers stay unpicked — the
   // catalog effect above realigns them to the gateway default.
+  /** Prefill the whole form from a spec — the resubmit handoff and saved
+   * run templates share this. `reset` (templates) also clears the fields
+   * the spec leaves unset, so loading onto a half-filled form doesn't mix
+   * the two. */
+  function applySpec(spec: ResubmitSpec, reset = false) {
+    if (reset) {
+      setTaskMode("custom");
+      setPresetSlug(null);
+      setModelChecksDraft(null);
+      setBudgets({ ...DEFAULT_BUDGETS });
+      setInputsMode("none");
+      setRepoUrl("");
+      setRepoRef("");
+      clearSeedUpload();
+      setTrials(1);
+      setRubricTemplate("");
+      setRubricHint("");
+      setError(null);
+      setFieldErrors({});
+    }
+    setTaskPrompt(spec.task_prompt);
+    // PR22: a preset-backed run resubmits AS a preset run — the ref re-
+    // resolves the CURRENT revision server-side; the staged task_prompt
+    // remains the "edit as custom copy" fallback.
+    if (spec.preset_ref) {
+      selectPreset(spec.preset_ref);
+      setTaskMode("preset");
+    }
+    if (spec.model_checks) setModelChecksDraft(formatModelChecks(spec.model_checks));
+    setModelRows(
+      spec.models.length
+        ? spec.models.map((m) => ({
+            key: nextKey++,
+            provider: "ollama",
+            model: m,
+          }))
+        : [blankModelRow("ollama")],
+    );
+    setEvalRow({
+      key: nextKey++,
+      provider: "ollama",
+      model: spec.evaluator_model ?? "",
+    });
+    // PR29: the spec's panel extras restore as additional judge rows
+    // (panel[0] = evaluator_model already restored above).
+    setEvalExtras(
+      (spec.evaluator_models ?? [])
+        .slice(0, MAX_EXTRA_JUDGES)
+        .map((m) => ({ key: nextKey++, provider: "ollama", model: m })),
+    );
+    setConfigs(
+      spec.harness_configs.length
+        ? spec.harness_configs.map((c) => ({
+            key: nextKey++,
+            name: c.name ?? "",
+            adapter: c.adapter,
+            skill_packs: [...c.skill_packs],
+            system_prompt_extra: c.system_prompt_extra ?? "",
+            model: c.model ?? null,
+            opts: {
+              temperature:
+                c.model_options?.temperature != null
+                  ? String(c.model_options.temperature)
+                  : "",
+              seed:
+                c.model_options?.seed != null
+                  ? String(c.model_options.seed)
+                  : "",
+              max_tokens:
+                c.model_options?.max_tokens != null
+                  ? String(c.model_options.max_tokens)
+                  : "",
+              reasoning: c.model_options?.reasoning ?? "",
+            },
+          }))
+        : [blankConfig()],
+    );
+    if (spec.budgets) setBudgets({ ...spec.budgets });
+    // PR24: restore the seed — repo seeds repopulate the inputs; an
+    // archive seed restores as an already-staged id (the server keeps the
+    // bytes under data/uploads, so the id still resolves).
+    const ti = spec.task_inputs;
+    if (ti?.repo_url) {
+      setInputsMode("repo");
+      setRepoUrl(ti.repo_url);
+      setRepoRef(ti.ref ?? "");
+    } else if (ti?.archive_id) {
+      setInputsMode("archive");
+      setStagedUpload({
+        id: ti.archive_id,
+        filename: "previously staged archive",
+        size: 0,
+        sha256: "",
+        kind: "archive",
+        uploaded_at: "",
+      });
+    }
+    if (spec.trials && spec.trials >= 1) {
+      setTrials(Math.min(8, Math.trunc(spec.trials)));
+    }
+    // PR23: the run's rubric template + hint ride the spec — restore them
+    // so a resubmit regenerates the same kind of rubric.
+    if (spec.rubric_template) setRubricTemplate(spec.rubric_template);
+    if (spec.rubric_hint) setRubricHint(spec.rubric_hint);
+  }
+
   useEffect(() => {
     let cancelled = false;
     void Promise.resolve().then(() => {
       if (cancelled) return;
       const spec = consumeResubmit();
-      if (!spec) return;
-      setTaskPrompt(spec.task_prompt);
-      // PR22: a preset-backed run resubmits AS a preset run — the ref re-
-      // resolves the CURRENT revision server-side; the staged task_prompt
-      // remains the "edit as custom copy" fallback.
-      if (spec.preset_ref) {
-        selectPreset(spec.preset_ref);
-        setTaskMode("preset");
-      }
-      if (spec.model_checks) setModelChecksDraft(formatModelChecks(spec.model_checks));
-      setModelRows(
-        spec.models.length
-          ? spec.models.map((m) => ({
-              key: nextKey++,
-              provider: "ollama",
-              model: m,
-            }))
-          : [blankModelRow("ollama")],
-      );
-      setEvalRow({
-        key: nextKey++,
-        provider: "ollama",
-        model: spec.evaluator_model ?? "",
-      });
-      // PR29: the spec's panel extras restore as additional judge rows
-      // (panel[0] = evaluator_model already restored above).
-      setEvalExtras(
-        (spec.evaluator_models ?? [])
-          .slice(0, MAX_EXTRA_JUDGES)
-          .map((m) => ({ key: nextKey++, provider: "ollama", model: m })),
-      );
-      setConfigs(
-        spec.harness_configs.length
-          ? spec.harness_configs.map((c) => ({
-              key: nextKey++,
-              name: c.name ?? "",
-              adapter: c.adapter,
-              skill_packs: [...c.skill_packs],
-              system_prompt_extra: c.system_prompt_extra ?? "",
-              model: c.model ?? null,
-              opts: {
-                temperature:
-                  c.model_options?.temperature != null
-                    ? String(c.model_options.temperature)
-                    : "",
-                seed:
-                  c.model_options?.seed != null
-                    ? String(c.model_options.seed)
-                    : "",
-                max_tokens:
-                  c.model_options?.max_tokens != null
-                    ? String(c.model_options.max_tokens)
-                    : "",
-                reasoning: c.model_options?.reasoning ?? "",
-              },
-            }))
-          : [blankConfig()],
-      );
-      if (spec.budgets) setBudgets({ ...spec.budgets });
-      // PR24: restore the seed — repo seeds repopulate the inputs; an
-      // archive seed restores as an already-staged id (the server keeps the
-      // bytes under data/uploads, so the id still resolves).
-      const ti = spec.task_inputs;
-      if (ti?.repo_url) {
-        setInputsMode("repo");
-        setRepoUrl(ti.repo_url);
-        setRepoRef(ti.ref ?? "");
-      } else if (ti?.archive_id) {
-        setInputsMode("archive");
-        setStagedUpload({
-          id: ti.archive_id,
-          filename: "previously staged archive",
-          size: 0,
-          sha256: "",
-          kind: "archive",
-          uploaded_at: "",
-        });
-      }
-      if (spec.trials && spec.trials >= 1) {
-        setTrials(Math.min(8, Math.trunc(spec.trials)));
-      }
-      // PR23: the run's rubric template + hint ride the spec — restore them
-      // so a resubmit regenerates the same kind of rubric.
-      if (spec.rubric_template) setRubricTemplate(spec.rubric_template);
-      if (spec.rubric_hint) setRubricHint(spec.rubric_hint);
+      if (spec) applySpec(spec);
     });
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only handoff
   }, []);
 
   /** Refetch the ollama catalog — called after a successful pull. */
@@ -929,36 +954,65 @@ export default function SubmitPage() {
     return undefined;
   }
 
+  function buildHarnessConfigs(): HarnessConfig[] {
+  return sanitizeHarnessConfigs(
+    configs.map((c) => {
+      // PR27: only provided knobs ship; the backend warns + drops keys
+      // the adapter doesn't declare in its manifest's model_options.
+      const opts: ModelOptions = {};
+      if (c.opts.temperature.trim())
+        opts.temperature = parseFloat(c.opts.temperature);
+      if (c.opts.seed.trim()) opts.seed = Number(c.opts.seed);
+      if (c.opts.max_tokens.trim())
+        opts.max_tokens = Number(c.opts.max_tokens);
+      if (c.opts.reasoning.trim()) opts.reasoning = c.opts.reasoning.trim();
+      return {
+        adapter: c.adapter,
+        skill_packs: c.skill_packs,
+        system_prompt_extra: c.system_prompt_extra.trim() || null,
+        name: c.name.trim() || null,
+        // Per-config model pin (PR14) — only ever set by a resubmit
+        // restore; the form itself has no pin UI.
+        model: c.model ?? null,
+        model_options: Object.keys(opts).length ? opts : null,
+      };
+    }),
+    isNoSandboxAdapter,
+  );
+  }
+
+  /** The form's current state as a saveable spec (run templates). */
+  function currentSpec(): ResubmitSpec {
+    const { model_name, models } = modelsPayload(modelRows);
+    const extras = evalExtras.map((r) => r.model.trim()).filter(Boolean);
+    return {
+      task_prompt:
+        taskMode === "preset"
+          ? (selectedPreset?.task_prompt ?? taskPrompt)
+          : taskPrompt,
+      preset_ref: taskMode === "preset" ? presetSlug : null,
+      ...(modelChecksDraft !== null
+        ? { model_checks: parseModelChecks(modelChecksDraft) }
+        : {}),
+      models: [model_name, ...(models ?? [])].filter(Boolean),
+      evaluator_model: evalRow.model.trim() || null,
+      evaluator_models: extras.length ? extras : null,
+      harness_configs: buildHarnessConfigs(),
+      budgets,
+      task_inputs: taskInputsPayload() ?? null,
+      rubric_template: rubricTemplate || null,
+      rubric_hint: rubricHint.trim() || null,
+      trials,
+    };
+  }
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     setFieldErrors(validation);
     if (!isValid || submitting) return;
 
-    const harness_configs: HarnessConfig[] = sanitizeHarnessConfigs(
-      configs.map((c) => {
-        // PR27: only provided knobs ship; the backend warns + drops keys
-        // the adapter doesn't declare in its manifest's model_options.
-        const opts: ModelOptions = {};
-        if (c.opts.temperature.trim())
-          opts.temperature = parseFloat(c.opts.temperature);
-        if (c.opts.seed.trim()) opts.seed = Number(c.opts.seed);
-        if (c.opts.max_tokens.trim())
-          opts.max_tokens = Number(c.opts.max_tokens);
-        if (c.opts.reasoning.trim()) opts.reasoning = c.opts.reasoning.trim();
-        return {
-          adapter: c.adapter,
-          skill_packs: c.skill_packs,
-          system_prompt_extra: c.system_prompt_extra.trim() || null,
-          name: c.name.trim() || null,
-          // Per-config model pin (PR14) — only ever set by a resubmit
-          // restore; the form itself has no pin UI.
-          model: c.model ?? null,
-          model_options: Object.keys(opts).length ? opts : null,
-        };
-      }),
-      isNoSandboxAdapter,
-    );
+    const harness_configs = buildHarnessConfigs();
     // Row 1 → model_name; remaining deduped rows → models (null when
     // single-model). Providers stay client-side — RunCreate has no
     // per-model provider field; routing resolves gateway-side.
@@ -1033,6 +1087,10 @@ export default function SubmitPage() {
       </div>
 
       <form onSubmit={onSubmit} className="form-grid" noValidate>
+        <RunTemplatesBar
+          currentSpec={currentSpec}
+          onLoad={(spec) => applySpec(spec, true)}
+        />
         <Card
           title="Task"
           actions={
