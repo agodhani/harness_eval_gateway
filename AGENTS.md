@@ -448,6 +448,7 @@ data/          # artifacts, imported skill packs (skillpacks/), sandbox state,
                # task-input uploads (uploads/) + materialized seeds (seeds/)
                # — all gitignored
 docs/
+deploy/k8s/    # manifests + guide for the Kubernetes sandbox backend
 docker-compose.yml
 ```
 
@@ -537,9 +538,9 @@ or tests change.
   preview cell and clicks through to the full live preview.
 - ~~Desktop/GUI artifact previews — noVNC-style streaming for pygame etc.~~
   — landed (F12; extended to pyglet/arcade/tkinter + python-server in PR3)
-- "Add next prompt" — continue a finished sandbox with a follow-up prompt
-  on the same workspace (multi-turn runs: new phase in the event stream +
-  artifact re-snapshotted; resume-in-place vs respawn-from-snapshot TBD)
+- ~~"Add next prompt" — continue a finished sandbox with a follow-up
+  prompt on the same workspace~~ — **landed as F33** (respawn from
+  snapshot; see Decisions log)
 - ~~More desktop preview types~~ + ~~python-server previews~~ — **landed
   as PR3/F12 extension**: desktop covers pygame/pyglet/arcade/tkinter
   (deps baked into `heg-preview-desktop`, incl. a wheels stage for
@@ -1129,6 +1130,48 @@ or tests change.
   the server re-folds the head); results gains `human`/`checker`/`±N`
   badges, an inline human-score editor per cell, the `VotesCard`
   roll-up, and the `PairReview` blind A/B card.
+- **Multi-turn is respawn-from-snapshot, one new Sandbox row per turn
+  (F33)** — `POST /api/sandboxes/{id}/next_prompt` on a terminal cell of a
+  `done|failed` run. `finalize_sandbox` removes the container once the
+  artifact is captured and CLI harnesses keep no reattachable session, so
+  resume-in-place has nothing to resume — and it could never work across
+  hosts. A turn = fresh sandbox, workspace `copy_seed`ed from the parent
+  turn's artifact, identical harness config, prompt = original task +
+  earlier follow-ups + the new instruction
+  (`orchestrator/followup.py::compose_prompt`). `harness_config.follow_up`
+  (`turn`, `parent_sandbox_id`, `root_sandbox_id`, `prompt`, `history`)
+  links the chain; rows are named `<cell> · turn N`. Earlier turns' events,
+  artifacts and scores are never touched — the turn adds `follow_up_*`
+  checkpoints, its own snapshot and its own Score rows. Run status
+  re-enters `running` from `done|failed` (the only terminal re-entry
+  besides re-score; `cancelled` stays final) and ends `done` iff the run
+  holds any score. The turn's token ceiling is "spent so far + the run's
+  token budget". One turn per run at a time (run row lock + status check);
+  refused with 409 while other runs fill the execution slots; max 10 turns
+  per cell; prompt cells are excluded (no workspace).
+- **Saved run templates are shared and unauthenticated (F34)** —
+  `run_templates` rows (`name` unique case-insensitively, `spec` JSON in
+  the resubmit-spec shape) behind `/api/run-templates`; same no-auth stance
+  as task presets and rubric templates until the platform grows users.
+  Specs are stored as drafts (a template may be incomplete); real
+  validation stays at `POST /api/runs`. Duplicate name → 409 unless
+  `overwrite=true`.
+- **Multi-host scaling = a second sandbox runtime, not a second
+  orchestrator (F35)** — `SANDBOX_BACKEND=kubernetes` swaps
+  `SandboxRuntime` for `sandbox/kubernetes.py::KubernetesRuntime` (same
+  spawn/status/logs/stop/snapshot/remove contract, driven through
+  `kubectl`). One pod per sandbox: `seed` init container, `agent`, and a
+  `keeper` sidecar that holds the workspace `emptyDir` alive after the
+  agent exits so the snapshot can still be read. Workspace, skill packs
+  and snapshots move as tar streams over the Kubernetes API — no shared
+  filesystem, so nodes can come and go (cluster autoscaler sizes them from
+  the pod resource requests). Pods reach the gateway as `gateway:8080`
+  through a Service in the sandbox namespace; a NetworkPolicy replaces the
+  internal Docker network as the egress lock. Docker stays the default and
+  the only backend for exec scoring and previews. `RUN_MAX_CONCURRENT`
+  (default 1 = PR15 behaviour) lifts the one-run-at-a-time pacing so
+  several large runs execute in parallel. Manifests + EKS notes:
+  `deploy/k8s/`.
 
 ## Working conventions
 

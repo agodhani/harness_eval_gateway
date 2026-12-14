@@ -1288,6 +1288,54 @@ class PresetAnalytics(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class RunTemplateSpec(BaseModel):
+    """A saved submit-form spec — the resubmit handoff shape. Validated
+    loosely on purpose: a template may be saved mid-edit (empty prompt, no
+    models yet) and the real validation happens at ``POST /api/runs``."""
+
+    task_prompt: str = Field(default="", max_length=100_000)
+    preset_ref: str | None = Field(default=None, max_length=64)
+    model_checks: list[dict[str, Any]] | None = Field(default=None, max_length=64)
+    models: list[Annotated[str, StringConstraints(max_length=255)]] = Field(
+        default_factory=list, max_length=9
+    )
+    evaluator_model: str | None = Field(default=None, max_length=255)
+    evaluator_models: (
+        list[Annotated[str, StringConstraints(max_length=255)]] | None
+    ) = Field(default=None, max_length=3)
+    harness_configs: list[HarnessConfigIn] = Field(default_factory=list, max_length=8)
+    budgets: BudgetsIn | None = None
+    task_inputs: TaskInputsIn | None = None
+    rubric_template: str | None = Field(default=None, max_length=64)
+    rubric_hint: str | None = Field(default=None, max_length=2000)
+    trials: int = Field(default=1, ge=1, le=8)
+
+
+class RunTemplateIn(BaseModel):
+    """POST /api/run-templates body."""
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True)] = Field(
+        min_length=1, max_length=128
+    )
+    description: Annotated[str, StringConstraints(strip_whitespace=True)] = Field(
+        default="", max_length=2000
+    )
+    spec: RunTemplateSpec
+    # Replace the same-named template instead of 409ing.
+    overwrite: bool = False
+
+
+class RunTemplateOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    description: str = ""
+    spec: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
 class RubricTemplateOut(BaseModel):
     """One rubric template — a vendored ``rubric_templates/<name>.json``
     file or a user ``rubric_templates`` row. ``content`` is a validated
