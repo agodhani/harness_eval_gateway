@@ -94,6 +94,8 @@ def test_run_queued_cannot_skip_to_running(session_factory) -> None:
 
 
 def test_run_terminal_states_are_final(session_factory) -> None:
+    """done|failed only re-open for a re-score (evaluating) or a follow-up
+    turn (running) — never back to the pre-execution states."""
     for terminal in ("done", "failed"):
         run = make_run(session_factory, status="evaluating")
         with session_factory() as s:
@@ -102,9 +104,29 @@ def test_run_terminal_states_are_final(session_factory) -> None:
             s.commit()
         with session_factory() as s:
             r2 = s.get(type(run), run.id)
-            with pytest.raises(InvalidTransition):
-                transition(s, r2, "running")
+            for target in ("submitted", "rubric_review", "queued", "provisioning"):
+                with pytest.raises(InvalidTransition):
+                    transition(s, r2, target)
             s.rollback()
+
+
+def test_run_terminal_can_reenter_running_for_follow_up(session_factory) -> None:
+    """Multi-turn: done|failed → running → evaluating → terminal again;
+    cancelled stays final."""
+    for terminal in ("done", "failed"):
+        run = make_run(session_factory, status=terminal)
+        with session_factory() as s:
+            r = s.get(type(run), run.id)
+            transition(s, r, "running")
+            transition(s, r, "evaluating")
+            transition(s, r, terminal)
+            s.commit()
+    run = make_run(session_factory, status="cancelled")
+    with session_factory() as s:
+        r = s.get(type(run), run.id)
+        with pytest.raises(InvalidTransition):
+            transition(s, r, "running")
+        s.rollback()
 
 
 def test_transition_same_status_is_noop(session_factory) -> None:
@@ -205,7 +227,7 @@ def test_can_transition_helper(session_factory) -> None:
 
 def test_run_terminal_can_reenter_evaluating(session_factory) -> None:
     """PR5 re-score loop: done|failed → evaluating → terminal again; a
-    terminal run can never go back to ``running``."""
+    terminal run can never go back to ``provisioning``."""
     for terminal in ("done", "failed"):
         run = make_run(session_factory, status=terminal)
         with session_factory() as s:
@@ -220,8 +242,6 @@ def test_run_terminal_can_reenter_evaluating(session_factory) -> None:
         with session_factory() as s:
             r3 = s.get(type(run), run.id)
             assert r3.status == terminal
-            with pytest.raises(InvalidTransition):
-                transition(s, r3, "running")
             with pytest.raises(InvalidTransition):
                 transition(s, r3, "provisioning")
             s.rollback()

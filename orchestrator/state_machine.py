@@ -48,8 +48,10 @@ RUN_TRANSITIONS: dict[str, frozenset[str]] = {
     "running": frozenset({"evaluating", "failed"}),
     "evaluating": frozenset({"done", "failed"}),
     # PR5 re-score: terminal runs may re-enter evaluating.
-    "done": frozenset({"evaluating"}),
-    "failed": frozenset({"evaluating"}),
+    # evaluating = re-score; running = a follow-up turn ("Add next prompt")
+    # continuing a finished cell — see orchestrator/followup.py.
+    "done": frozenset({"evaluating", "running"}),
+    "failed": frozenset({"evaluating", "running"}),
 }
 
 SANDBOX_TRANSITIONS: dict[str, frozenset[str]] = {

@@ -107,4 +107,8 @@ def submission_files_with_changes(
 def has_submission(workspace: Path, seed_dir: Path | None = None) -> bool:
     if seed_dir is None:
         return next(submission_files(workspace), None) is not None
-    return any(changed for changed, _, _ in submission_files_with_changes(workspace, seed_dir))
+    if any(changed for changed, _, _ in submission_files_with_changes(workspace, seed_dir)):
+        return True
+    # Deleting seeded files is a change too.
+    kept = {path.relative_to(workspace) for _, path in submission_files(workspace)}
+    return any(path.relative_to(seed_dir) not in kept for _, path in submission_files(seed_dir))

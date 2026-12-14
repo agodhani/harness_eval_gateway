@@ -38,7 +38,6 @@ from db.models import CheckerResult, Event, Rubric, Run, Sandbox, Score
 from evaluator.grounding import judge_grounding
 from gateway.creds import mint_cred
 from gateway.metering import tokens_used
-from sandbox import seeds
 from sandbox.runtime import SandboxRuntime
 from scoring import checkers
 from scoring.model_checks import MODEL_CHECKS, GroundingCheck, measure_checks, read_output
@@ -671,6 +670,10 @@ async def _evaluate_all(
             "model": "",  # set per judge inside the panel loop below
             "gateway_base_url": settings.GATEWAY_URL,
             "session_factory": session_factory,
+            # The judge runs on the same backend as the cells (a pod under
+            # SANDBOX_BACKEND=kubernetes) — without this the evaluator
+            # falls back to a local Docker runtime.
+            "runtime": runtime,
             "timeout_seconds": timeout,
             # F7 DI knobs (accepted extras beyond the §5 contract):
             "eval_root": eval_root,
@@ -682,8 +685,12 @@ async def _evaluate_all(
             # reasoning before scores.json; the 4096 default truncates.
             "judge_max_tokens": int(settings.EVAL_JUDGE_MAX_TOKENS),
         }
-        if not is_prompt_cell and (sb.harness_config or {}).get("seed_sha"):
-            kwargs["seed_dir"] = seeds.run_seed_content_dir(runtime.state_dir, run.id)
+        if not is_prompt_cell:
+            seed_dir = monitor.baseline_dir(
+                session_factory, runtime, run.id, sb.harness_config
+            )
+            if seed_dir is not None:
+                kwargs["seed_dir"] = seed_dir
         # One judge at a time (sequential — the eval sandbox id + staged
         # workspace are per-sandbox, not per-judge). Each judge gets its
         # own cred + retry budget; one judge's failure mustn't zero the
@@ -1158,7 +1165,7 @@ async def _await_rescore_slot(
                 )
                 or 0
             )
-        if active == 0:
+        if active < pacing.max_concurrent_runs():
             return
         if not parked:
             parked = True

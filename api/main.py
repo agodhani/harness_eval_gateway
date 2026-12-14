@@ -28,6 +28,7 @@ from api.routers import (
     prices,
     results,
     rubric_templates,
+    run_templates,
     runs,
     sandboxes,
     skillpacks,
@@ -73,6 +74,7 @@ def create_app() -> FastAPI:
     app.include_router(skillpacks.router)
     app.include_router(presets.router)
     app.include_router(rubric_templates.router)
+    app.include_router(run_templates.router)
     app.include_router(suites.router)
     app.include_router(uploads.router)
     return app

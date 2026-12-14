@@ -33,6 +33,7 @@ asyncio_mode = "auto"
 markers = [
     "docker: tests requiring a live Docker daemon",
     "integration: tests requiring running services",
+    "k8s: tests requiring a Kubernetes cluster (HEG_K8S_TEST_CONTEXT)",
 ]
 
 [tool.ruff]

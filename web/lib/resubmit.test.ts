@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { RunOut } from "./api.ts";
-import { specFromRun } from "./resubmit.ts";
+import { specFromRun, validSpec } from "./resubmit.ts";
 
 function run(overrides: Partial<RunOut> = {}): RunOut {
   return {
@@ -153,5 +153,34 @@ describe("specFromRun", () => {
     const plain = specFromRun(run({ config: {} }));
     assert.equal(plain.rubric_template, null);
     assert.equal(plain.rubric_hint, null);
+  });
+});
+
+describe("validSpec (saved run templates share the resubmit shape)", () => {
+  const ok = {
+    task_prompt: "build it",
+    models: ["m1"],
+    evaluator_model: null,
+    harness_configs: [{ adapter: "miniloop", skill_packs: [] }],
+    budgets: null,
+  };
+
+  test("accepts a well-formed spec unchanged", () => {
+    assert.equal(validSpec(ok), ok);
+  });
+
+  test("rejects foreign / malformed payloads", () => {
+    for (const bad of [
+      null,
+      "x",
+      {},
+      { ...ok, task_prompt: 1 },
+      { ...ok, models: [1] },
+      { ...ok, harness_configs: [{ adapter: "miniloop" }] },
+      { ...ok, budgets: [] },
+      { ...ok, evaluator_models: "m" },
+    ]) {
+      assert.equal(validSpec(bad), null);
+    }
   });
 });

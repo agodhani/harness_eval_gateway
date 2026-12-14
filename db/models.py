@@ -300,6 +300,27 @@ class RubricTemplate(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class RunTemplate(Base):
+    """Saved run template — a named, reusable submit-form spec.
+
+    ``spec`` is the same shape the resubmit handoff carries (task prompt,
+    participant models, harness configs, judges, budgets, task inputs,
+    rubric basis, trials); loading one prefills the submit form. No auth:
+    templates are shared by everyone who can reach the API, like presets.
+    """
+
+    __tablename__ = "run_templates"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(128), unique=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    spec: Mapped[dict[str, Any]] = mapped_column(JSONType)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class SuiteRun(Base):
     """PR26 — one fan-out batch from ``POST /api/suites/{slug}/run``.
 

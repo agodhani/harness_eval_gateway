@@ -203,6 +203,7 @@ def build_spec(
     image: str,
     env: dict[str, str],
     seed_host_path: Path | None = None,
+    task_prompt: str | None = None,
 ) -> SandboxSpec:
     """Assemble the SandboxSpec for one config (paths are spawning-process
     paths; the runtime translates them for ``docker run -v``).
@@ -213,7 +214,7 @@ def build_spec(
     sid = str(sandbox_id)
     adapter = get_adapter(str(harness_config.get("adapter") or "miniloop"))
     task = {
-        "task_prompt": run.task_prompt,
+        "task_prompt": task_prompt if task_prompt is not None else run.task_prompt,
         # PR14: per-cell model — same model the env/gateway wiring uses.
         "model": sandbox_model(harness_config, run.model_name),
         "gateway_url": GATEWAY_INTERNAL_URL,
@@ -487,7 +488,7 @@ async def spawn_one(
     budgets = budgets_for(run)
 
     sid = _insert_sandbox_row(session_factory, run_id, harness_config)
-    return await _launch(
+    return await launch(
         session_factory=session_factory,
         runtime=runtime,
         run=run,
@@ -499,7 +500,7 @@ async def spawn_one(
     )
 
 
-async def _launch(
+async def launch(
     *,
     session_factory: sessionmaker[Session],
     runtime: SandboxRuntime,
@@ -509,11 +510,16 @@ async def _launch(
     harness_config: dict[str, Any],
     settings: Any,
     seed: seeds.PreparedSeed | None = None,
+    task_prompt: str | None = None,
 ) -> uuid.UUID | None:
     """The post-insert spawn pipeline shared by ``spawn_one`` and
     ``spawn_queued``: stage packs → mem gate → cred/env/spec →
     ``docker run`` → mark running. On failure the row lands
-    ``failed``/``error`` and None is returned — never raises."""
+    ``failed``/``error`` and None is returned — never raises.
+
+    ``task_prompt`` overrides ``run.task_prompt`` for this one cell — a
+    follow-up turn (orchestrator/followup.py) launches with its own prompt
+    on a workspace seeded from the previous turn's artifact."""
     sid = sandbox_id
     run_id = run.id
     try:
@@ -571,7 +577,7 @@ async def _launch(
         env = build_env(
             adapter,
             cred=cred,
-            task_prompt=run.task_prompt,
+            task_prompt=task_prompt if task_prompt is not None else run.task_prompt,
             model_name=model,
             max_iters=budgets["max_iters"],
             system_prompt_extra=harness_config.get("system_prompt_extra"),
@@ -590,6 +596,7 @@ async def _launch(
             image=adapter_image(adapter, settings.SANDBOX_IMAGE),
             env=env,
             seed_host_path=seed.path if seed is not None else None,
+            task_prompt=task_prompt,
         )
 
         result = await asyncio.to_thread(runtime.spawn, spec)
@@ -648,7 +655,7 @@ async def spawn_queued(
     if hc is None:
         log.error("spawn_queued: sandbox %s not found", sandbox_id)
         return None
-    return await _launch(
+    return await launch(
         session_factory=session_factory,
         runtime=runtime,
         run=run,

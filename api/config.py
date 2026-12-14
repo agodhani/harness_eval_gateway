@@ -152,6 +152,36 @@ class Settings(BaseSettings):
     # and 2 keeps host RAM+contention sane. 0 disables.
     SANDBOX_MAX_CONCURRENT_LOCAL: int = 2
 
+    # --- multi-host scaling -------------------------------------------------
+    # Where sandboxes run: "docker" (this host's daemon — local dev default)
+    # or "kubernetes" (one pod per sandbox on any cluster node, so an
+    # autoscaled cluster such as EKS grows with the matrix). See
+    # sandbox/kubernetes.py and deploy/k8s/README.md.
+    SANDBOX_BACKEND: str = "docker"
+    # How many runs may execute at once. 1 = the single-host serial queue;
+    # raise it on a cluster so several large runs proceed in parallel.
+    RUN_MAX_CONCURRENT: int = 1
+    K8S_NAMESPACE: str = "heg-sandboxes"
+    K8S_KUBECTL: str = "kubectl"
+    # kubeconfig context; empty = current context / in-cluster credentials.
+    K8S_CONTEXT: str = ""
+    # Registry prefix for bare image names ("heg-sandbox:latest" →
+    # "<registry>/heg-sandbox:latest"), e.g. an ECR repository URI.
+    K8S_IMAGE_REGISTRY: str = ""
+    K8S_IMAGE_PULL_POLICY: str = ""
+    K8S_IMAGE_PULL_SECRET: str = ""
+    # JSON object / JSON list, e.g. '{"workload":"sandboxes"}'.
+    K8S_NODE_SELECTOR: str = ""
+    K8S_TOLERATIONS: str = ""
+    # Per-sandbox pod resources — requests are what the autoscaler sizes
+    # node groups from. Empty = unset.
+    K8S_CPU_REQUEST: str = "500m"
+    K8S_MEMORY_REQUEST: str = "1Gi"
+    K8S_CPU_LIMIT: str = ""
+    K8S_MEMORY_LIMIT: str = "4Gi"
+    # Scheduling + image pull budget per pod (covers a node scale-up).
+    K8S_POD_START_TIMEOUT_SECONDS: int = 600
+
     # --- Artifact preview (F12) ---
     # Static-preview container image (`python -m http.server`); shares the
     # python:3.12-slim base with the api/sandbox images — no extra pull.
