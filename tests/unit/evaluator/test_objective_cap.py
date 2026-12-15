@@ -103,3 +103,35 @@ def test_cap_never_raises_and_respects_dimension_scale() -> None:
     assert [e.score for e in capped.entries] == [1.0, 3.0]
     assert capped.overall == 3.0
     assert payload is not None and payload["capped"] == ["b"]
+
+
+def test_hung_own_suite_counts_as_failing_not_untested() -> None:
+    hung = SignalReport(
+        name="exec",
+        metrics={
+            "build_ok": True,
+            "tests_detected": True,
+            "tests_passed": 0,
+            "tests_failed": 0,
+            "tests_errors": 0,
+            "tests_timed_out": True,
+        },
+    )
+    ceiling = objective_ceiling(_report(hung))
+    assert ceiling is not None and ceiling.verified
+    assert round(ceiling.fraction, 2) == 0.3
+
+
+def test_synthesized_overall_is_recomputed_from_capped_dimensions() -> None:
+    parsed = ParsedScores(
+        entries=[ScoreEntry("a", 10.0, ""), ScoreEntry("b", 2.0, "")],
+        overall=6.0,
+        overall_synthesized=True,
+    )
+    scales = {"a": (0.0, 10.0, 1.0), "b": (0.0, 10.0, 1.0)}
+    capped, payload = apply_ceiling(
+        parsed, objective_ceiling(_report(EXEC_NO_TESTS)), scales
+    )
+    assert [e.score for e in capped.entries] == [5.0, 2.0]
+    assert capped.overall == 3.5  # mean of the stored rows, not min(6, 5)
+    assert payload is not None and payload["capped"] == ["a", "overall"]

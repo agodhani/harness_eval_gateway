@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any
 
-from evaluator.scores import ParsedScores, ScoreEntry
+from evaluator.scores import ParsedScores, ScoreEntry, synthesized_overall
 from evaluator.testgen import SIGNAL_NAME as GENERATED_TESTS_SIGNAL
 from scoring.checkers import fold_dimension_name
 from scoring.models import AnalysisReport, SignalReport
@@ -45,6 +45,8 @@ def _pass_rate(sig: SignalReport | None, *, count_errors: bool) -> float | None:
     if not all(isinstance(c, int) and not isinstance(c, bool) and c >= 0 for c in counts):
         return None
     total = sum(counts) if count_errors else counts[0] + counts[1]
+    if not total and count_errors and m.get("tests_timed_out"):
+        return 0.0  # the submission's own suite hung: it did not pass
     return counts[0] / total if total else None
 
 
@@ -116,7 +118,13 @@ def apply_ceiling(
         entries.append(entry)
     overall, summary = parsed.overall, parsed.summary
     if overall is not None:
-        new = _cap(overall, 0.0, 10.0, ceiling.fraction)
+        # A synthesized overall is a function of the dimensions: recompute
+        # it from the capped ones instead of capping the stale aggregate.
+        new = (
+            min(overall, synthesized_overall(entries, scales))
+            if parsed.overall_synthesized and lowered
+            else _cap(overall, 0.0, 10.0, ceiling.fraction)
+        )
         if new < overall:
             lowered.append("overall")
             summary = f"{note(overall, new)} {summary}".strip()
@@ -133,6 +141,7 @@ def apply_ceiling(
         ParsedScores(
             entries=entries,
             overall=overall,
+            overall_synthesized=parsed.overall_synthesized,
             summary=summary,
             warnings=[*parsed.warnings, f"scores capped: {ceiling.reason}"],
         ),
