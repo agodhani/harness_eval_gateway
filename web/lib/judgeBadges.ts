@@ -62,3 +62,18 @@ export function capBadge(cap: unknown): JudgeBadge | null {
     note: `Scores capped at ${pct} of each scale: ${reason}.`,
   };
 }
+
+/** The `eval_scored` events that describe the scores on screen. With a rubric
+ * version pinned, only that version's passes count — an unscored version
+ * must not inherit another version's provenance. Events that predate the
+ * `rubric_version` stamp can't be attributed, so they apply only while no
+ * event carries a version at all. */
+export function scoredEventsFor<E extends { payload?: Record<string, unknown> | null }>(
+  events: readonly E[],
+  version: number | null,
+): readonly E[] {
+  if (version == null) return events;
+  const versionOf = (e: E) => (e.payload ?? {}).rubric_version;
+  if (!events.some((e) => typeof versionOf(e) === "number")) return events;
+  return events.filter((e) => versionOf(e) === version);
+}

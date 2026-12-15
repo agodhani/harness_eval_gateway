@@ -1687,12 +1687,19 @@ table.matrix {
   margin-top: 0.15rem;
   max-width: 220px;
 }
+.note-dim {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+}
 .card-note {
   margin: 0;
   padding: 0.6rem 1rem;
+  color: var(--text-dim);
   font-size: 0.8rem;
 }
 .matrix .judge-note {
+  color: var(--text-dim);
   margin-top: 0.2rem;
   white-space: normal;
   line-height: 1.35;

@@ -334,7 +334,7 @@ function DraftingRubric({ since }: { since: string }) {
             : `Drafting rubric via the gateway — ${secs < 60_000 ? `${secs / 1000}s` : formatDuration(secs)} elapsed`
         }
       />
-      <p className="faint">
+      <p className="note-dim">
         The run model writes the rubric in a single call; nothing else happens
         until it returns. Hosted models take seconds. A local model on CPU can
         take several minutes, and a slow call is retried automatically. This

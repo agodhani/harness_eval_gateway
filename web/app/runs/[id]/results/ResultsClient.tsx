@@ -17,7 +17,12 @@
  * "diff vs" peer picker rendering server-side unified diffs in the PR10
  * merged-lane split idiom.
  */
-import { capBadge, modeBadge, type JudgeBadge } from "@/lib/judgeBadges";
+import {
+  capBadge,
+  modeBadge,
+  scoredEventsFor,
+  type JudgeBadge,
+} from "@/lib/judgeBadges";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -92,11 +97,6 @@ function evalScoredMode(ev: EventOut): string | null {
   const p = ev.payload ?? {};
   if (p.phase !== "eval_scored" || typeof p.mode !== "string") return null;
   return p.mode;
-}
-
-function evalScoredVersion(ev: EventOut): number | null {
-  const v = (ev.payload ?? {}).rubric_version;
-  return typeof v === "number" ? v : null;
 }
 
 /** `eval_scored` checkpoint payload → the evidence ceiling applied. */
@@ -629,11 +629,7 @@ export default function ResultsClient({ runId }: { runId: string }) {
    * else the latest `eval_scored` checkpoint — preferring the pinned rubric
    * version's pass when a version is selected. */
   const modeBySandbox = useMemo(() => {
-    const pinned =
-      selectedVersion != null
-        ? scoredEvents.filter((e) => evalScoredVersion(e) === selectedVersion)
-        : scoredEvents;
-    const pool = pinned.length ? pinned : scoredEvents;
+    const pool = scoredEventsFor(scoredEvents, selectedVersion);
     const m = new Map<string, string>();
     for (const e of pool) {
       // ascending event id → the latest scoring pass wins per sandbox
@@ -645,11 +641,7 @@ export default function ResultsClient({ runId }: { runId: string }) {
   /** sandbox_id → evidence-ceiling badge, from the same scoring pass. With a
    * judge panel the strictest pass is shown (all passes read one report). */
   const capBySandbox = useMemo(() => {
-    const pinned =
-      selectedVersion != null
-        ? scoredEvents.filter((e) => evalScoredVersion(e) === selectedVersion)
-        : scoredEvents;
-    const pool = pinned.length ? pinned : scoredEvents;
+    const pool = scoredEventsFor(scoredEvents, selectedVersion);
     const m = new Map<string, JudgeBadge>();
     for (const e of pool) {
       if (!e.sandbox_id) continue;
@@ -1452,7 +1444,7 @@ export default function ResultsClient({ runId }: { runId: string }) {
 
             {sandboxes.some((sb) => sb.model_checks?.length) ? (
               <Card title="Model grading checks" className="card--flush">
-                <p className="card-note faint">
+                <p className="card-note">
                   Pass/fail checks measured on each cell&apos;s raw output. They are
                   separate from the judge&apos;s rubric scores above, which the judge
                   assigns without seeing these results — so a check can fail

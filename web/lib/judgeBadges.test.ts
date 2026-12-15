@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { capBadge, modeBadge } from "./judgeBadges.ts";
+import { capBadge, modeBadge, scoredEventsFor } from "./judgeBadges.ts";
 
 describe("modeBadge", () => {
   test("fallback explains itself in visible text, agentic needs no note", () => {
@@ -47,5 +47,25 @@ describe("capBadge", () => {
     });
     assert.equal(b?.label, "unverified");
     assert.match(b?.note ?? "", /would have been capped/);
+  });
+});
+
+describe("scoredEventsFor", () => {
+  const v1 = { payload: { rubric_version: 1 } };
+  const v2 = { payload: { rubric_version: 2 } };
+  const legacy = { payload: {} };
+
+  test("no pinned version uses every scoring pass", () => {
+    assert.deepEqual(scoredEventsFor([v1, v2], null), [v1, v2]);
+  });
+
+  test("a pinned version that has not been scored yet shows no provenance", () => {
+    assert.deepEqual(scoredEventsFor([v1], 2), []);
+    assert.deepEqual(scoredEventsFor([v1, v2], 2), [v2]);
+  });
+
+  test("events without a version stamp still apply when none carry one", () => {
+    assert.deepEqual(scoredEventsFor([legacy], 1), [legacy]);
+    assert.deepEqual(scoredEventsFor([legacy, v1], 2), []);
   });
 });
