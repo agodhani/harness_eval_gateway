@@ -1,0 +1,93 @@
+.efficiency-page,
+.repo-context-page {
+  min-width: 0;
+}
+.efficiency-page .panel,
+.repo-context-page .panel {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.efficiency-page .table-scroll,
+.repo-context-page .table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.efficiency-page table {
+  min-width: 1500px;
+}
+.efficiency-page td,
+.efficiency-page th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.efficiency-page summary {
+  cursor: pointer;
+  min-width: 12rem;
+}
+.efficiency-page tbody th,
+.repo-context-page tbody th {
+  color: var(--text);
+  font-size: 12px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.efficiency-page td:first-child {
+  min-width: 9rem;
+}
+.efficiency-page td:nth-child(3),
+.efficiency-page td:nth-child(4),
+.efficiency-page td:nth-child(5) {
+  min-width: 8rem;
+}
+.efficiency-page td:nth-last-child(2) {
+  min-width: 15rem;
+}
+.efficiency-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.efficiency-controls label {
+  display: grid;
+  gap: 0.4rem;
+}
+.efficiency-controls select {
+  max-width: 20rem;
+}
+.efficiency-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2rem;
+  margin: 1rem 0;
+  padding: 0 20px;
+}
+.efficiency-metrics dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.efficiency-metrics dd {
+  margin: 0.4rem 0;
+  font-size: 1.5rem;
+  font-weight: 650;
+}
+.efficiency-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2rem;
+  padding: 0 20px 16px 36px;
+}
+.repo-context-page .panel > p,
+.repo-context-page .panel > ul,
+.repo-context-page .panel > pre {
+  margin: 1rem 20px;
+}
+.repo-context-page pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 30rem;
+  overflow-y: auto;
+}
+.repo-context-page li {
+  margin-block: 0.5rem;
+}
