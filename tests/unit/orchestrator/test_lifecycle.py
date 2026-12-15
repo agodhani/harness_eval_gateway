@@ -1155,3 +1155,30 @@ async def test_lifecycle_no_panel_single_judge_compat(
         evaluator_fn=_score_writing_evaluator(calls),
     )
     assert [c["model"] for c in calls] == ["eval-model"]
+
+
+def test_unscored_cell_marker_is_per_rubric(session_factory) -> None:
+    """A 0 under an older rubric does not stand in for the current one."""
+    import uuid
+
+    from orchestrator.lifecycle import _record_unscored_cell
+
+    run = make_run(session_factory, status="evaluating", config=run_config())
+    old = _approved_rubric(session_factory, run.id)
+    with session_factory() as s:
+        sb = Sandbox(run_id=run.id, harness_config={}, status="finished")
+        s.add(sb)
+        s.commit()
+        sb_id = sb.id
+    new_id = uuid.uuid4()
+    with session_factory() as s:
+        s.add(Rubric(id=new_id, run_id=run.id, version=old.version + 1,
+                     status="approved", content={"dimensions": []}))
+        s.commit()
+    for rid, ver in ((old.id, old.version), (old.id, old.version), (new_id, old.version + 1)):
+        _record_unscored_cell(
+            session_factory, sb_id, "failed", rubric_id=rid, rubric_version=ver
+        )
+    with session_factory() as s:
+        rows = s.scalars(select(Score).order_by(Score.seq)).all()
+        assert [r.rubric_id for r in rows] == [old.id, new_id]

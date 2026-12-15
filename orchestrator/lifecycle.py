@@ -416,6 +416,9 @@ def _record_unscored_cell(
             select(func.count(Score.id)).where(
                 Score.sandbox_id == sandbox_id,
                 Score.dimension == OVERALL_DIMENSION,
+                # Per rubric: a 0 under an older rubric is invisible to a
+                # results view pinned to this one.
+                Score.rubric_id == rubric_id,
             )
         )
         if scored:
