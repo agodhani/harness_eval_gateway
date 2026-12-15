@@ -149,6 +149,12 @@ def _rubric_for_run(
         ).scalar_one_or_none()
 
 
+#: Excludes the unscored-cell 0 (``_record_unscored_cell``): it marks the
+#: absence of a verdict, so a run where nothing was scored still ends
+#: "failed" and rescore progress does not count it.
+_IS_VERDICT = or_(Score.source != "checker", Score.dimension != OVERALL_DIMENSION)
+
+
 def _rubric_score_count(
     session_factory: sessionmaker[Session],
     run_id: uuid.UUID,
@@ -161,7 +167,11 @@ def _rubric_score_count(
                 select(func.count(Score.id))
                 .select_from(Score)
                 .join(Sandbox, Score.sandbox_id == Sandbox.id)
-                .where(Sandbox.run_id == run_id, Score.rubric_id == rubric_id)
+                .where(
+                    Sandbox.run_id == run_id,
+                    Score.rubric_id == rubric_id,
+                    _IS_VERDICT,
+                )
             ).scalar_one()
         )
 
@@ -180,15 +190,7 @@ def _score_count(session_factory: sessionmaker[Session], run_id: uuid.UUID) -> i
                 select(func.count(Score.id))
                 .select_from(Score)
                 .join(Sandbox, Score.sandbox_id == Sandbox.id)
-                .where(
-                    Sandbox.run_id == run_id,
-                    # The unscored-cell 0 is the absence of a verdict: a
-                    # run where nothing was scored still ends "failed".
-                    or_(
-                        Score.source != "checker",
-                        Score.dimension != OVERALL_DIMENSION,
-                    ),
-                )
+                .where(Sandbox.run_id == run_id, _IS_VERDICT)
             ).scalar_one()
         )
 
@@ -394,7 +396,12 @@ def _suite_pass_score_row(
 
 
 def _record_unscored_cell(
-    session_factory: sessionmaker[Session], sandbox_id: uuid.UUID, reason: str
+    session_factory: sessionmaker[Session],
+    sandbox_id: uuid.UUID,
+    reason: str,
+    *,
+    rubric_id: uuid.UUID | None,
+    rubric_version: int | None,
 ) -> None:
     """Give a cell that ends evaluation with no ``overall`` a ``checker`` 0.
 
@@ -419,6 +426,9 @@ def _record_unscored_cell(
         session.add(
             Score(
                 sandbox_id=sandbox_id,
+                # Stamped so a results view pinned to this rubric keeps it.
+                rubric_id=rubric_id,
+                rubric_version=rubric_version,
                 seq=max_seq + 1,
                 dimension=OVERALL_DIMENSION,
                 score=0.0,
@@ -872,6 +882,8 @@ async def _evaluate_all(
                 sb.id,
                 unscored_reason
                 or "Evaluation failed: no judge produced a usable score.",
+                rubric_id=rubric.id,
+                rubric_version=rubric.version,
             )
 
 
