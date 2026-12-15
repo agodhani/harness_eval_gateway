@@ -298,3 +298,42 @@ def test_pull_gateway_unreachable(client: TestClient, gw: Any) -> None:
 def test_pull_validates_name(client: TestClient) -> None:
     resp = client.post("/api/models/pull", json={"name": ""})
     assert resp.status_code == 422
+
+
+def test_list_models_adds_ollama_capabilities(
+    client: TestClient, gw: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The submit form hides models without tool support, so the catalog
+    must say which ones those are."""
+    from api import modelcheck
+
+    async def fake_catalog(_settings: Any, provider: str) -> dict[str, Any]:
+        assert provider == "ollama"
+        return {
+            "smollm2:135m": frozenset({"completion"}),
+            "qwen2.5-coder:3b": frozenset({"tools", "completion"}),
+            "unknown:1b": None,
+        }
+
+    monkeypatch.setattr(modelcheck, "_catalog_for", fake_catalog)
+    gw["handler"] = lambda _r: httpx.Response(
+        200,
+        json={"data": [{"id": "smollm2:135m"}, {"id": "qwen2.5-coder:3b"}, {"id": "unknown:1b"}]},
+        headers={"x-heg-provider": "ollama"},
+    )
+    by_id = {m["id"]: m for m in client.get("/api/models").json()["models"]}
+    assert by_id["smollm2:135m"]["capabilities"] == ["completion"]
+    assert by_id["qwen2.5-coder:3b"]["capabilities"] == ["completion", "tools"]
+    assert "capabilities" not in by_id["unknown:1b"]
+
+
+def test_pull_drops_the_cached_catalog(client: TestClient, gw: Any) -> None:
+    """A model pulled a moment ago must not be judged against the pre-pull
+    catalog, which would list it without capabilities."""
+    from api import modelcheck
+
+    modelcheck._CATALOG_CACHE["ollama"] = (float("inf"), {"old:1b": None})
+    gw["handler"] = lambda _r: httpx.Response(200, content=b'{"status":"success"}\n')
+    resp = client.post("/api/models/pull", json={"name": "new:1b"})
+    assert resp.status_code == 200
+    assert "ollama" not in modelcheck._CATALOG_CACHE

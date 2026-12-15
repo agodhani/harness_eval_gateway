@@ -17,6 +17,12 @@
  * "diff vs" peer picker rendering server-side unified diffs in the PR10
  * merged-lane split idiom.
  */
+import {
+  capBadgeFor,
+  modeBadge,
+  scoredEventsFor,
+  type JudgeBadge,
+} from "@/lib/judgeBadges";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -93,29 +99,9 @@ function evalScoredMode(ev: EventOut): string | null {
   return p.mode;
 }
 
-function evalScoredVersion(ev: EventOut): number | null {
-  const v = (ev.payload ?? {}).rubric_version;
-  return typeof v === "number" ? v : null;
-}
-
-/** Badge label/tone for a judge mode string. */
-function modeBadge(mode: string): { label: string; tone: "teal" | "amber" | "gray"; title: string } {
-  switch (mode) {
-    case "agentic":
-      return {
-        label: "agentic",
-        tone: "teal",
-        title: "Scored by the agentic judge — a miniloop sandbox read the workspace and wrote scores.json",
-      };
-    case "direct_fallback":
-      return {
-        label: "fallback",
-        tone: "amber",
-        title: "Scored by the direct fallback — a single control-plane LLM call (the eval sandbox failed or was disabled)",
-      };
-    default:
-      return { label: mode, tone: "gray", title: `Judge mode: ${mode}` };
-  }
+/** `eval_scored` checkpoint payload → the evidence ceiling applied. */
+function evalScoredCap(ev: EventOut): unknown {
+  return (ev.payload ?? {}).objective_cap ?? null;
 }
 
 function scoreTone(score: number): "good" | "mid" | "bad" {
@@ -643,15 +629,31 @@ export default function ResultsClient({ runId }: { runId: string }) {
    * else the latest `eval_scored` checkpoint — preferring the pinned rubric
    * version's pass when a version is selected. */
   const modeBySandbox = useMemo(() => {
-    const pinned =
-      selectedVersion != null
-        ? scoredEvents.filter((e) => evalScoredVersion(e) === selectedVersion)
-        : scoredEvents;
-    const pool = pinned.length ? pinned : scoredEvents;
+    const pool = scoredEventsFor(scoredEvents, selectedVersion);
     const m = new Map<string, string>();
     for (const e of pool) {
       // ascending event id → the latest scoring pass wins per sandbox
       if (e.sandbox_id) m.set(e.sandbox_id, evalScoredMode(e)!);
+    }
+    return m;
+  }, [scoredEvents, selectedVersion]);
+
+  /** sandbox_id → evidence-ceiling badge across that cell's judges. */
+  const capBySandbox = useMemo(() => {
+    // Latest pass per judge: a re-score replaces that judge's earlier cap,
+    // while panel judges each keep their own.
+    const caps = new Map<string, Map<string, unknown>>();
+    for (const e of scoredEventsFor(scoredEvents, selectedVersion)) {
+      if (!e.sandbox_id) continue;
+      const byJudge = caps.get(e.sandbox_id) ?? new Map<string, unknown>();
+      const judge = (e.payload ?? {}).judge_model;
+      byJudge.set(typeof judge === "string" ? judge : "", evalScoredCap(e));
+      caps.set(e.sandbox_id, byJudge);
+    }
+    const m = new Map<string, JudgeBadge>();
+    for (const [id, byJudge] of caps) {
+      const b = capBadgeFor([...byJudge.values()]);
+      if (b) m.set(id, b);
     }
     return m;
   }, [scoredEvents, selectedVersion]);
@@ -1353,6 +1355,19 @@ export default function ResultsClient({ runId }: { runId: string }) {
                                 <Badge tone={b.tone} title={b.title}>
                                   {b.label}
                                 </Badge>
+                                {b.note ? <div className="judge-note">{b.note}</div> : null}
+                              </div>
+                            );
+                          })()}
+                          {(() => {
+                            const b = capBySandbox.get(sb.sandbox_id);
+                            if (!b) return null;
+                            return (
+                              <div className="dim-desc">
+                                <Badge tone={b.tone} title={b.title}>
+                                  {b.label}
+                                </Badge>
+                                <div className="judge-note">{b.note}</div>
                               </div>
                             );
                           })()}
@@ -1435,6 +1450,12 @@ export default function ResultsClient({ runId }: { runId: string }) {
 
             {sandboxes.some((sb) => sb.model_checks?.length) ? (
               <Card title="Model grading checks" className="card--flush">
+                <p className="card-note">
+                  Pass/fail checks measured on each cell&apos;s raw output. They are
+                  separate from the judge&apos;s rubric scores above, which the judge
+                  assigns without seeing these results — so a check can fail
+                  while a related dimension scores high.
+                </p>
                 <div className="table-wrap">
                   <table className="table">
                     <thead>

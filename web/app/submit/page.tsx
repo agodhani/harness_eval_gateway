@@ -16,7 +16,14 @@
  * model_name required, ≥1 harness config, known adapter/skill-pack names.
  */
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import {
   ADAPTERS,
@@ -57,6 +64,7 @@ import {
   stageRunWarnings,
 } from "@/lib/resubmit";
 import { ComboInput } from "@/components/ComboInput";
+import { modelsWithoutTools } from "@/lib/modelRows";
 import { SavePresetDialog } from "@/components/SavePresetDialog";
 import { RunTemplatesBar } from "@/components/RunTemplatesBar";
 import { ModelChecksEditor } from "@/components/ModelChecksEditor";
@@ -74,6 +82,8 @@ import { ImportSkillPackDialog } from "./ImportSkillPackDialog";
 
 // Offline fallback for the model pickers — the live list comes from
 // GET /api/models (gateway → upstream) when the backend is reachable.
+/** Adapters that never send `tools=` (api/modelcheck.py TOOL_OPTIONAL_ADAPTERS). */
+const TOOL_OPTIONAL_ADAPTERS = ["aider", "prompt"];
 const MODEL_SUGGESTIONS = ["qwen3:8b", "qwen2.5-coder:3b", "qwen2.5-coder:7b"];
 const DEFAULT_ADAPTER = "miniloop";
 const MAX_CONFIGS = 8;
@@ -143,6 +153,8 @@ interface ModelRow {
 /** One upstream's cached catalog from GET /api/models?provider=. */
 interface Catalog {
   models: string[];
+  /** Models the upstream reports as lacking tool support (ollama only). */
+  noTools: string[];
   pullSupported: boolean;
 }
 
@@ -221,6 +233,7 @@ export default function SubmitPage() {
   // PR27: repeats per matrix cell (1–8) — every config × model cell runs
   // this many times and results report mean ± sd (n).
   const [trials, setTrials] = useState(1);
+  const [taskOptionsOpen, setTaskOptionsOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -253,11 +266,21 @@ export default function SubmitPage() {
 
   /** Model ids one row's picker suggests — live catalog for its provider,
    * MODEL_SUGGESTIONS when that catalog is missing/empty. */
-  const suggestionsFor = (provider: string): string[] => {
+  const suggestionsFor = (provider: string, needsTools = true): string[] => {
     const cat = catalogs[provider];
     if (provider === "bedrock") return cat?.models ?? [];
-    return cat && cat.models.length ? cat.models : [...MODEL_SUGGESTIONS];
+    if (!cat || !cat.models.length) return [...MODEL_SUGGESTIONS];
+    // A model without tool support would be rejected on submit (422).
+    return needsTools
+      ? cat.models.filter((m) => !cat.noTools.includes(m))
+      : cat.models;
   };
+
+  /** Mirrors api/modelcheck.py: participants need tool support unless every
+   * config's adapter can run without it. The judge always needs it. */
+  const participantsNeedTools = configs.some(
+    (c) => !TOOL_OPTIONAL_ADAPTERS.includes(c.adapter),
+  );
 
   /** Fetch + cache one provider's catalog (in-flight deduped). */
   function ensureCatalog(provider: string) {
@@ -271,6 +294,7 @@ export default function SubmitPage() {
           ...c,
           [resolved]: {
             models: r.models.map((m) => m.id),
+            noTools: modelsWithoutTools(r.models),
             pullSupported: r.pull_supported,
           },
         }));
@@ -297,6 +321,7 @@ export default function SubmitPage() {
           ...c,
           [provider]: {
             models: r.models.map((m) => m.id),
+            noTools: modelsWithoutTools(r.models),
             pullSupported: r.pull_supported,
           },
         }));
@@ -449,6 +474,7 @@ export default function SubmitPage() {
         ...c,
         [resolved]: {
           models: r.models.map((m) => m.id),
+          noTools: modelsWithoutTools(r.models),
           pullSupported: r.pull_supported,
         },
       }));
@@ -1006,6 +1032,19 @@ export default function SubmitPage() {
     };
   }
 
+  // Next keeps this page mounted (hidden) after the post-submit navigation,
+  // so returning via "New Run" would show the form still locked on
+  // SUBMITTING… with the old run's warnings. Unlock it as the page hides.
+  const submittedRef = useRef(false);
+  useLayoutEffect(() => {
+    return () => {
+      if (!submittedRef.current) return;
+      submittedRef.current = false;
+      setSubmitting(false);
+      setWarnings([]);
+    };
+  }, []);
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -1061,6 +1100,7 @@ export default function SubmitPage() {
         setWarnings(w);
         stageRunWarnings(run.id, w);
       }
+      submittedRef.current = true;
       router.push(`/runs/${run.id}`);
     } catch (err) {
       setSubmitting(false);
@@ -1074,6 +1114,14 @@ export default function SubmitPage() {
     }
   }
 
+  const taskOptionsInUse =
+    modelChecksText.trim() !== "" && modelChecksText.trim() !== "[]"
+      ? true
+      : inputsMode !== "none" ||
+        rubricTemplate !== "" ||
+        rubricHint.trim() !== "" ||
+        Boolean(fieldErrors.task_inputs);
+
   return (
     <main className="container container--narrow">
       <div className="page-header">
@@ -1085,6 +1133,12 @@ export default function SubmitPage() {
           </p>
         </div>
       </div>
+
+      <InfoNote>
+        First run? Only a <strong>task prompt</strong> and a{" "}
+        <strong>model</strong> are required. Everything else has a working
+        default and can stay as it is.
+      </InfoNote>
 
       <form onSubmit={onSubmit} className="form-grid" noValidate>
         <RunTemplatesBar
@@ -1345,6 +1399,21 @@ export default function SubmitPage() {
             </div>
           )}
 
+          {/* A first run needs only the prompt and a model: the optional
+              task settings stay folded until one of them is in use. */}
+          <details
+            className="advanced"
+            style={{ marginTop: "0.9rem" }}
+            open={taskOptionsOpen || taskOptionsInUse}
+            onToggle={(e) => setTaskOptionsOpen(e.currentTarget.open)}
+          >
+            <summary>
+              Optional task settings{" "}
+              <span className="faint">
+                — pass/fail checks, starting files, rubric basis
+              </span>
+            </summary>
+            <div className="advanced__body">
           <ModelChecksEditor
             value={modelChecksText}
             onChange={setModelChecksDraft}
@@ -1533,6 +1602,8 @@ export default function SubmitPage() {
                 : "Guides which dimensions the generator proposes (1–12 arbitrary names)."}
             </span>
           </div>
+            </div>
+          </details>
         </Card>
 
         <Card title="Models">
@@ -1567,8 +1638,12 @@ export default function SubmitPage() {
                     id={i === 0 ? "model_name" : `model_${i + 1}`}
                     value={row.model}
                     onChange={(v) => updateModelRow(row.key, { model: v })}
-                    suggestions={suggestionsFor(row.provider)}
-                    placeholder={i === 0 ? "qwen3:8b" : "model id…"}
+                    suggestions={suggestionsFor(row.provider, participantsNeedTools)}
+                    placeholder={
+                      i === 0
+                        ? (suggestionsFor(row.provider, participantsNeedTools)[0] ?? "model id…")
+                        : "model id…"
+                    }
                     disabled={submitting}
                     mono
                   />

@@ -387,6 +387,25 @@ def _style(check: StyleCheck, text: str) -> tuple[bool, str]:
     return True, "configured writing style rules met (heuristic)"
 
 
+_FENCED = re.compile(r"\A\s*```[\w-]*\n(.*?)\n?```\s*\Z", re.DOTALL)
+
+
+def _fence_hint(text: str) -> str:
+    """Why raw-JSON parsing failed when the only problem is a code fence —
+    the commonest way a correct answer fails this check."""
+    fenced = _FENCED.match(text)
+    if fenced is None:
+        return ""
+    try:
+        _json(fenced.group(1))
+    except (ValueError, RecursionError):
+        return ""
+    return (
+        ": it is wrapped in a Markdown code fence (```); the JSON inside is "
+        "valid, but this check requires the raw output to parse"
+    )
+
+
 def _measure(check: ModelCheck, text: str) -> tuple[bool, str]:
     if isinstance(check, LiteralCheck):
         present = check.text in text
@@ -400,7 +419,7 @@ def _measure(check: ModelCheck, text: str) -> tuple[bool, str]:
         try:
             value = _json(text)
         except (ValueError, RecursionError):
-            return False, "output is not a valid JSON document"
+            return False, "output is not a valid JSON document" + _fence_hint(text)
         if isinstance(check, JsonSchemaCheck):
             problem = next(_SchemaValidator(check.schema_).iter_errors(value), None)
             if problem is not None:

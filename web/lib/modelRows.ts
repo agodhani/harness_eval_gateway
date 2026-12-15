@@ -54,3 +54,14 @@ export function modelsPayload(rows: readonly ModelRowInput[]): {
   );
   return { model_name, models: extras.length ? extras : null };
 }
+
+/** Catalog ids whose reported capabilities exclude "tools" — the API rejects
+ * these (422) wherever tool calls are required. Entries that report no
+ * capabilities are kept: unknown is not "unsupported". */
+export function modelsWithoutTools(
+  models: readonly { id: string; [k: string]: unknown }[],
+): string[] {
+  return models
+    .filter((m) => Array.isArray(m.capabilities) && !m.capabilities.includes("tools"))
+    .map((m) => m.id);
+}
