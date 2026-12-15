@@ -528,6 +528,11 @@ async def test_lifecycle_eval_retry_exhausted_still_fails(
         ]
         assert len(failed) == 1
         assert failed[0].payload["attempts"] == 2
+        # ...and the cell counts as a 0 in every mean instead of vanishing.
+        assert [
+            (sc.dimension, sc.score, sc.source)
+            for sc in s.scalars(select(Score)).all()
+        ] == [("overall", 0.0, "checker")]
 
 
 async def test_lifecycle_eval_exception_not_retried(
@@ -1010,7 +1015,11 @@ async def test_lifecycle_blank_prompt_skips_every_judge_without_retry(
     assert len(requests) == 1
     assert not fake.spawned
     with session_factory() as s:
-        assert not s.scalars(select(Score)).all()
+        # An empty submission counts as a 0 in every mean, not as a gap.
+        assert [
+            (sc.dimension, sc.score, sc.source)
+            for sc in s.scalars(select(Score)).all()
+        ] == [("overall", 0.0, "checker")]
         events = s.scalars(select(Event).where(Event.run_id == run.id)).all()
     assert [
         event.payload["reason"]

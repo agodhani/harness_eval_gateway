@@ -92,6 +92,7 @@ from evaluator.judge_direct import (
     direct_fallback_enabled,
     judge_direct,
 )
+from evaluator.objective_cap import apply_ceiling, objective_ceiling
 from evaluator.prompts import build_eval_prompt
 from evaluator.sandbox_spec import (
     DEFAULT_EVAL_MAX_ITERS,
@@ -1037,6 +1038,11 @@ async def evaluate_sandbox(
             return []
         mode = "direct_fallback"
 
+    # The judge's verdict is bounded by what was measured — in either mode.
+    parsed, objective_cap = apply_ceiling(
+        parsed, objective_ceiling(analysis_report), rubric_dimension_scales(rubric)
+    )
+
     # PR29 — every row stamps the judging model so a multi-judge panel's
     # scores stay attributable per judge in the results merge (source
     # defaults to "llm" — judge-authored).
@@ -1092,6 +1098,7 @@ async def evaluate_sandbox(
                     "overall": parsed.overall,
                     "summary": parsed.summary[:500],
                     "warnings": parsed.warnings,
+                    "objective_cap": objective_cap,
                     "scores_path": str(scores_path),
                     "rubric_id": str(rid_uuid) if rid_uuid is not None else None,
                     "rubric_version": rver,

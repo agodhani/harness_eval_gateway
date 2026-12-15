@@ -31,11 +31,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from db.models import CheckerResult, Event, Rubric, Run, Sandbox, Score
 from evaluator.grounding import judge_grounding
+from evaluator.scores import OVERALL_DIMENSION
 from gateway.creds import mint_cred
 from gateway.metering import tokens_used
 from sandbox.runtime import SandboxRuntime
@@ -179,7 +180,15 @@ def _score_count(session_factory: sessionmaker[Session], run_id: uuid.UUID) -> i
                 select(func.count(Score.id))
                 .select_from(Score)
                 .join(Sandbox, Score.sandbox_id == Sandbox.id)
-                .where(Sandbox.run_id == run_id)
+                .where(
+                    Sandbox.run_id == run_id,
+                    # The unscored-cell 0 is the absence of a verdict: a
+                    # run where nothing was scored still ends "failed".
+                    or_(
+                        Score.source != "checker",
+                        Score.dimension != OVERALL_DIMENSION,
+                    ),
+                )
             ).scalar_one()
         )
 
@@ -382,6 +391,42 @@ def _suite_pass_score_row(
         source="checker",
         judge_model=None,
     )
+
+
+def _record_unscored_cell(
+    session_factory: sessionmaker[Session], sandbox_id: uuid.UUID, reason: str
+) -> None:
+    """Give a cell that ends evaluation with no ``overall`` a ``checker`` 0.
+
+    A cell that produced nothing, or that no judge could score, failed the
+    task. Every mean (results, leaderboards, analytics, compare) reads
+    ``overall`` rows newest-wins, so the stored 0 makes them all count the
+    cell instead of averaging only the cells that happened to get scored. A
+    later successful re-score supersedes it.
+    """
+    with session_factory() as session:
+        scored = session.scalar(
+            select(func.count(Score.id)).where(
+                Score.sandbox_id == sandbox_id,
+                Score.dimension == OVERALL_DIMENSION,
+            )
+        )
+        if scored:
+            return
+        max_seq = session.scalar(
+            select(func.max(Score.seq)).where(Score.sandbox_id == sandbox_id)
+        ) or 0
+        session.add(
+            Score(
+                sandbox_id=sandbox_id,
+                seq=max_seq + 1,
+                dimension=OVERALL_DIMENSION,
+                score=0.0,
+                rationale=reason,
+                source="checker",
+            )
+        )
+        session.commit()
 
 
 async def _run_suite_checks(
@@ -695,6 +740,8 @@ async def _evaluate_all(
         # workspace are per-sandbox, not per-judge). Each judge gets its
         # own cred + retry budget; one judge's failure mustn't zero the
         # others' scores, so baselines and failure markers are per judge.
+        unscored_reason: str | None = None
+        scores_before = _sandbox_score_count(session_factory, sb.id)
         for judge in judges:
             kwargs["model"] = judge
             kwargs["local_judge"] = pacing.provider_for_model(settings, judge) in pacing.LOCAL_PROVIDERS
@@ -751,6 +798,7 @@ async def _evaluate_all(
                             "message": str(exc),
                         },
                     )
+                    unscored_reason = f"Nothing to judge: {exc}"
                     empty_submission = True
                     break
                 except Exception as exc:  # noqa: BLE001 — per-sandbox isolation
@@ -818,6 +866,13 @@ async def _evaluate_all(
                         "attempts": attempts,
                     },
                 )
+        if _sandbox_score_count(session_factory, sb.id) == scores_before:
+            _record_unscored_cell(
+                session_factory,
+                sb.id,
+                unscored_reason
+                or "Evaluation failed: no judge produced a usable score.",
+            )
 
 
 # ---------------------------------------------------------------------------

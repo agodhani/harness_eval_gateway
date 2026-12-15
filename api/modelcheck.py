@@ -64,9 +64,36 @@ Catalog = dict[str, frozenset[str] | None]
 _CATALOG_CACHE: dict[str, tuple[float, Catalog | None]] = {}
 
 
+#: Local judges below this many billion parameters get a submit warning:
+#: observed 3b/7b judges skip the scoring tools and award full marks to
+#: submissions that do not run.
+SMALL_JUDGE_PARAMS_B = 8.0
+
+#: ollama model id → parameter count in billions, from ``/api/tags``
+#: ``details.parameter_size`` (filled alongside the capability catalog).
+_OLLAMA_PARAMS_B: dict[str, float] = {}
+
+_SIZE_UNITS = {"K": 1e-6, "M": 1e-3, "B": 1.0, "T": 1e3}
+
+
+def _params_billion(raw: object) -> float | None:
+    """``"3.1B"`` / ``"134.52M"`` → billions of parameters, else None."""
+    if not isinstance(raw, str) or len(raw) < 2:
+        return None
+    unit = _SIZE_UNITS.get(raw[-1].upper())
+    try:
+        value = float(raw[:-1])
+    except ValueError:
+        return None
+    if unit is None or not 0 < value < float("inf"):
+        return None
+    return value * unit
+
+
 def reset_catalog_cache() -> None:
     """Test/dev hook — drop every cached provider catalog."""
     _CATALOG_CACHE.clear()
+    _OLLAMA_PARAMS_B.clear()
 
 
 @dataclass(frozen=True)
@@ -198,6 +225,12 @@ async def _ollama_capabilities(
         caps = entry.get("capabilities")
         if isinstance(name, str) and name and isinstance(caps, list):
             out[name] = frozenset(str(c) for c in caps)
+        details = entry.get("details")
+        size = _params_billion(
+            details.get("parameter_size") if isinstance(details, dict) else None
+        )
+        if isinstance(name, str) and name and size is not None:
+            _OLLAMA_PARAMS_B[name] = size
     return out
 
 
@@ -321,5 +354,18 @@ async def validate_run_models(
                         f"{use.context} issues tool calls the model would "
                         "reject mid-run"
                     ),
+                )
+            size = _OLLAMA_PARAMS_B.get(use.model) if provider == "ollama" else None
+            if (
+                use.label.startswith("evaluator_model")
+                and size is not None
+                and size < SMALL_JUDGE_PARAMS_B
+            ):
+                warnings.append(
+                    f"{use.label} {use.model!r} is a small local model "
+                    f"({size:g}B parameters): judges this size often score "
+                    "without checking the submission, so treat its rubric "
+                    "scores as indicative. Scores are capped where tests "
+                    "were measured; a larger or hosted judge is more reliable."
                 )
     return warnings

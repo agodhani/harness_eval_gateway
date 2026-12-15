@@ -913,6 +913,13 @@ def _merge_dimensions(
     suite_pass: float | None = None
     judge_means: dict[str, float] = {}
     for dim, buckets in dims.items():
+        if dim == OVERALL_DIMENSION and len(buckets) > 1:
+            # The checker 0 marks a cell nothing could score; a real
+            # verdict from a later re-score replaces it, never averages it.
+            buckets.pop(("checker", None), None)
+            newest_of[dim] = max(
+                buckets.values(), key=lambda sc: (sc.created_at, sc.seq or 0)
+            )
         entry = _dimension_entry(buckets, newest=newest_of[dim])
         llm_scores = [j.score for j in entry.judges if j.source == "llm"]
         if llm_scores:
@@ -1187,12 +1194,13 @@ def get_run_results(
                 dimensions=merged.dimensions,
                 overall=merged.overall,
                 eval_error=(
-                    # A suite_pass row is a checker measurement, not a
-                    # judge verdict — it must not mask "judge failed".
+                    # Checker rows (suite_pass, the empty-submission 0) are
+                    # measurements, not judge verdicts — they must not mask
+                    # "judge failed" / "nothing to judge".
                     None
                     if any(
-                        dim != SUITE_PASS_DIMENSION
-                        for dim, _ in visible_scores
+                        dim != SUITE_PASS_DIMENSION and sc.source != "checker"
+                        for dim, sc in visible_scores
                     )
                     else eval_failures.get(sb.id)
                 ),
