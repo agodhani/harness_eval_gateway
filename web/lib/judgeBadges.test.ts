@@ -8,7 +8,7 @@ import { capBadge, modeBadge } from "./judgeBadges.ts";
 
 describe("modeBadge", () => {
   test("fallback explains itself in visible text, agentic needs no note", () => {
-    assert.match(modeBadge("direct_fallback").note ?? "", /without opening the files/);
+    assert.match(modeBadge("direct_fallback").note ?? "", /without exploring the workspace/);
     assert.equal(modeBadge("agentic").note, undefined);
     assert.equal(modeBadge("other").label, "other");
   });

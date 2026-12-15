@@ -28,7 +28,7 @@ export function modeBadge(mode: string): JudgeBadge {
         tone: "amber",
         title:
           "Scored by the direct fallback — a single control-plane LLM call (the eval sandbox failed or was disabled)",
-        note: "The judge sandbox produced no usable scores, so one direct model call scored this cell without opening the files. Less reliable.",
+        note: "The judge sandbox produced no usable scores, so one direct model call scored this cell from collected excerpts of the submission, without exploring the workspace. Less reliable.",
       };
     default:
       return { label: mode, tone: "gray", title: `Judge mode: ${mode}` };

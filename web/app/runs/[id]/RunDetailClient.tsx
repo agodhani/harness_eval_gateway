@@ -603,7 +603,7 @@ export default function RunDetailClient({ runId }: { runId: string }) {
     if (!rubric) return;
     if (
       !window.confirm(
-        "Approve this rubric and launch the run? The run starts right away and is scored against this version. You can still edit the rubric and re-score from the results page afterwards.",
+        "Approve this rubric and launch the run? The run starts now, or queues if another run is active, and is scored against this version. You can still edit the rubric and re-score from the results page afterwards.",
       )
     ) {
       return;
