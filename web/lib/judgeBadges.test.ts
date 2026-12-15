@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { capBadge, modeBadge, scoredEventsFor } from "./judgeBadges.ts";
+import { capBadge, capBadgeFor, modeBadge, scoredEventsFor } from "./judgeBadges.ts";
 
 describe("modeBadge", () => {
   test("fallback explains itself in visible text, agentic needs no note", () => {
@@ -67,5 +67,20 @@ describe("scoredEventsFor", () => {
   test("events without a version stamp still apply when none carry one", () => {
     assert.deepEqual(scoredEventsFor([legacy], 1), [legacy]);
     assert.deepEqual(scoredEventsFor([legacy, v1], 2), []);
+  });
+});
+
+describe("capBadgeFor", () => {
+  const lowered = { ceiling: 0.3, reason: "0% passed", verified: true, capped: ["overall"] };
+  const untouched = { ceiling: 0.3, reason: "0% passed", verified: true, capped: [] };
+
+  test("a panel judge that scored under the ceiling does not hide another judge's cap", () => {
+    assert.equal(capBadgeFor([lowered, untouched])?.label, "capped at 30%");
+    assert.equal(capBadgeFor([lowered, null])?.label, "capped at 30%");
+  });
+
+  test("no pass lowered anything: nothing to explain", () => {
+    assert.equal(capBadgeFor([untouched, null]), null);
+    assert.equal(capBadgeFor([]), null);
   });
 });

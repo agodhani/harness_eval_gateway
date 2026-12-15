@@ -77,3 +77,18 @@ export function scoredEventsFor<E extends { payload?: Record<string, unknown> | 
   if (!events.some((e) => typeof versionOf(e) === "number")) return events;
   return events.filter((e) => versionOf(e) === version);
 }
+
+/** One badge for a cell from every scoring pass's `objective_cap`. A judge
+ * panel scores the same evidence, so any pass that lowered a score explains
+ * the merged result; otherwise the latest pass speaks. */
+export function capBadgeFor(caps: readonly unknown[]): JudgeBadge | null {
+  const lowered = caps.filter(
+    (c) =>
+      !!c &&
+      typeof c === "object" &&
+      Array.isArray((c as Record<string, unknown>).capped) &&
+      ((c as Record<string, unknown>).capped as unknown[]).length > 0,
+  );
+  const pick = lowered.length ? lowered[lowered.length - 1] : caps[caps.length - 1];
+  return capBadge(pick);
+}

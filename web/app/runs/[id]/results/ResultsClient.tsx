@@ -18,7 +18,7 @@
  * merged-lane split idiom.
  */
 import {
-  capBadge,
+  capBadgeFor,
   modeBadge,
   scoredEventsFor,
   type JudgeBadge,
@@ -638,16 +638,19 @@ export default function ResultsClient({ runId }: { runId: string }) {
     return m;
   }, [scoredEvents, selectedVersion]);
 
-  /** sandbox_id → evidence-ceiling badge, from the same scoring pass. With a
-   * judge panel the strictest pass is shown (all passes read one report). */
+  /** sandbox_id → evidence-ceiling badge across that cell's scoring passes. */
   const capBySandbox = useMemo(() => {
-    const pool = scoredEventsFor(scoredEvents, selectedVersion);
-    const m = new Map<string, JudgeBadge>();
-    for (const e of pool) {
+    const caps = new Map<string, unknown[]>();
+    for (const e of scoredEventsFor(scoredEvents, selectedVersion)) {
       if (!e.sandbox_id) continue;
-      const b = capBadge(evalScoredCap(e));
-      if (b) m.set(e.sandbox_id, b);
-      else m.delete(e.sandbox_id);
+      const list = caps.get(e.sandbox_id) ?? [];
+      list.push(evalScoredCap(e));
+      caps.set(e.sandbox_id, list);
+    }
+    const m = new Map<string, JudgeBadge>();
+    for (const [id, list] of caps) {
+      const b = capBadgeFor(list);
+      if (b) m.set(id, b);
     }
     return m;
   }, [scoredEvents, selectedVersion]);
