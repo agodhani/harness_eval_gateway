@@ -325,3 +325,15 @@ def test_list_models_adds_ollama_capabilities(
     assert by_id["smollm2:135m"]["capabilities"] == ["completion"]
     assert by_id["qwen2.5-coder:3b"]["capabilities"] == ["completion", "tools"]
     assert "capabilities" not in by_id["unknown:1b"]
+
+
+def test_pull_drops_the_cached_catalog(client: TestClient, gw: Any) -> None:
+    """A model pulled a moment ago must not be judged against the pre-pull
+    catalog, which would list it without capabilities."""
+    from api import modelcheck
+
+    modelcheck._CATALOG_CACHE["ollama"] = (float("inf"), {"old:1b": None})
+    gw["handler"] = lambda _r: httpx.Response(200, content=b'{"status":"success"}\n')
+    resp = client.post("/api/models/pull", json={"name": "new:1b"})
+    assert resp.status_code == 200
+    assert "ollama" not in modelcheck._CATALOG_CACHE

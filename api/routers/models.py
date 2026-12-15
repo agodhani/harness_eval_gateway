@@ -210,5 +210,10 @@ async def pull_model(body: ModelPullIn, client: GatewayClient) -> StreamingRespo
                 yield chunk
         finally:
             await resp.aclose()
+            # The catalog just changed: the next listing and submit check
+            # must see the pulled model's capabilities, not a stale miss.
+            from api.modelcheck import reset_catalog_cache
+
+            reset_catalog_cache()
 
     return StreamingResponse(_aiter(), media_type="application/x-ndjson")
