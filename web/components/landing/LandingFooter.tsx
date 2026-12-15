@@ -21,8 +21,7 @@ export default function LandingFooter() {
               {[
                 ["source", "https://github.com/agodhani/harness_eval_gateway"],
                 ["issues", "https://github.com/agodhani/harness_eval_gateway/issues"],
-                ["AGENTS.md", "https://github.com/agodhani/harness_eval_gateway/blob/main/AGENTS.md"],
-                ["FEATURE_MAP.md", "https://github.com/agodhani/harness_eval_gateway/blob/main/FEATURE_MAP.md"],
+                ["README.md", "https://github.com/agodhani/harness_eval_gateway/blob/main/README.md"],
               ].map(([label, href]) => (
                 <li key={label}>
                   <a href={href} target="_blank" rel="noreferrer" className="lp-link-line">

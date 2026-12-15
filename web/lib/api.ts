@@ -1,8 +1,7 @@
 /**
  * Typed client for the harness_eval_gateway control-plane API.
  *
- * Contract source: docs/orchestrator-plan.md §1 (+ api/routers/*.py, which is
- * the authoritative shape once it lands). The API may not be running or may
+ * Contract source: api/routers/*.py. The API may not be running or may
  * 404 while backend lanes are in flight — every call throws {@link ApiError}
  * and pages are expected to degrade gracefully.
  *

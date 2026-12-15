@@ -6,8 +6,7 @@
    ``harness_configs × participant models`` (PR14; sequential — cheap,
    simpler DB handling; spawn failures are per-sandbox).
 2. ``running`` → one monitor task per spawned sandbox (``asyncio.gather``).
-3. All terminal → ``evaluating`` → per-sandbox evaluator calls (contract in
-   docs/orchestrator-plan.md §5, implemented by F7 in ``evaluator/``).
+3. All terminal → ``evaluating`` → per-sandbox evaluator calls (implemented in ``evaluator/``).
 4. ``done`` when ≥1 Score row exists for the run, else ``failed``.
 
 ``rescore_run(run_id)`` (PR5) re-enters ``evaluating`` from a terminal

@@ -1,7 +1,6 @@
 """F7 — evaluate one sandbox artifact with a sandboxed LLM judge.
 
-Contract (docs/orchestrator-plan.md §5 — the orchestrator calls this and
-nothing else)::
+Contract (the orchestrator calls this and nothing else)::
 
     scores = await evaluate_sandbox(
         run_id=..., sandbox_id=..., rubric_id=..., rubric={...},

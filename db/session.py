@@ -4,6 +4,8 @@ Kept separate from `api/deps.py` so non-API components (orchestrator, gateway,
 evaluator, alembic env, tests) can build their own sessions from a URL.
 """
 
+from typing import Any
+
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -41,7 +43,7 @@ def make_engine(database_url: str, **kwargs) -> Engine:
         # Postgres enforces in CI. The pragma is per-connection and a no-op
         # inside a transaction, so it must run on each fresh connect.
         @event.listens_for(engine, "connect")
-        def _sqlite_fk_on(dbapi_conn, _record):
+        def _sqlite_fk_on(dbapi_conn: Any, _record: Any) -> None:
             cursor = dbapi_conn.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()

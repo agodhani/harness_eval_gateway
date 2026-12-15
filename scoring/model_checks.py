@@ -5,7 +5,7 @@ import re
 from collections.abc import Iterator
 from fractions import Fraction
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 import re2
 from jsonschema import Draft202012Validator
@@ -78,7 +78,9 @@ _SCHEMA_LEAF_KEYS = frozenset(
 )
 
 
-def _multiple_of(validator, divisor: float, instance: Any, schema: dict):
+def _multiple_of(
+    validator: Any, divisor: float, instance: Any, schema: dict
+) -> Iterator[ValidationError]:
     if not validator.is_type(instance, "number"):
         return
     if Fraction(str(instance)) % Fraction(str(divisor)):
@@ -128,7 +130,7 @@ class LengthCheck(Check):
     max_chars: Annotated[int, Field(ge=0)] | None = None
 
     @model_validator(mode="after")
-    def validate_bounds(self):
+    def validate_bounds(self) -> Self:
         if self.min_chars is None and self.max_chars is None:
             raise ValueError("provide at least one length bound")
         if (
@@ -159,7 +161,7 @@ class GroundingCheck(Check):
 
     @field_validator("sources")
     @classmethod
-    def validate_sources(cls, value):
+    def validate_sources(cls, value: dict[str, str]) -> dict[str, str]:
         if not value or len(value) > 20 or sum(map(len, value.values())) > 100_000:
             raise ValueError("provide 1–20 sources with at most 100,000 characters in total")
         if any(not re.fullmatch(r"[\w.-]{1,64}", key) for key in value):
@@ -169,7 +171,7 @@ class GroundingCheck(Check):
         return value
 
     @model_validator(mode="after")
-    def validate_evidence(self):
+    def validate_evidence(self) -> Self:
         if not (
             self.required_claims or self.require_citations or self.require_quotes or self.judge
         ):
@@ -186,7 +188,7 @@ class StyleCheck(Check):
     tone: Literal["formal", "neutral"] | None = None
 
     @model_validator(mode="after")
-    def validate_rules(self):
+    def validate_rules(self) -> Self:
         if (
             self.max_sentence_words is None
             and self.min_readability is None

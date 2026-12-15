@@ -158,7 +158,7 @@ def test_copy_filter_drops_escaping_members(tmp_path: Path) -> None:
     dest = tmp_path / "dest"
     dest.mkdir()
     with tarfile.open(fileobj=buf) as tar:
-        tar.extractall(dest, filter=_skip_unsafe)
+        tar.extractall(dest, filter=_skip_unsafe)  # noqa: S202 - data filter
     assert sorted(p.name for p in dest.iterdir()) == ["ok.txt"]
     assert not (tmp_path / "outside.txt").exists()
 

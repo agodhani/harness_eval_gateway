@@ -6,7 +6,7 @@
 - ``GET  /api/runs/{run_id}/events`` — filtered, id-ordered query
   (``after_id`` cursor pagination, ``limit`` capped at 1000).
 - ``GET  /api/runs/{run_id}/events/stream`` — SSE stream polling the DB every
-  ~1s for rows with ``id > last_seen``. MVP polling is fine (AGENTS.md); it
+  ~1s for rows with ``id > last_seen``. MVP polling is fine; it
   replays existing events first, then tails new ones.
 """
 
