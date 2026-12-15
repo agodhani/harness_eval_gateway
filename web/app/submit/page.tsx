@@ -16,7 +16,14 @@
  * model_name required, ≥1 harness config, known adapter/skill-pack names.
  */
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import {
   ADAPTERS,
@@ -1006,6 +1013,19 @@ export default function SubmitPage() {
     };
   }
 
+  // Next keeps this page mounted (hidden) after the post-submit navigation,
+  // so returning via "New Run" would show the form still locked on
+  // SUBMITTING… with the old run's warnings. Unlock it as the page hides.
+  const submittedRef = useRef(false);
+  useLayoutEffect(() => {
+    return () => {
+      if (!submittedRef.current) return;
+      submittedRef.current = false;
+      setSubmitting(false);
+      setWarnings([]);
+    };
+  }, []);
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -1061,6 +1081,7 @@ export default function SubmitPage() {
         setWarnings(w);
         stageRunWarnings(run.id, w);
       }
+      submittedRef.current = true;
       router.push(`/runs/${run.id}`);
     } catch (err) {
       setSubmitting(false);
