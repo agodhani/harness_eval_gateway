@@ -1687,6 +1687,16 @@ table.matrix {
   margin-top: 0.15rem;
   max-width: 220px;
 }
+.card-note {
+  margin: 0;
+  padding: 0.6rem 1rem;
+  font-size: 0.8rem;
+}
+.matrix .judge-note {
+  margin-top: 0.2rem;
+  white-space: normal;
+  line-height: 1.35;
+}
 .matrix td.score-cell {
   text-align: center;
   min-width: 110px;

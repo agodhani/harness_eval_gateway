@@ -161,6 +161,16 @@ async def list_models(
         if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]
     ]
     provider = resp.headers.get("x-heg-provider")
+    if provider == "ollama":
+        # /v1/models carries no capabilities; the submit form needs them to
+        # keep models without tool support out of pickers that require it.
+        from api.modelcheck import _catalog_for
+
+        catalog = await _catalog_for(settings, "ollama") or {}
+        for m in models:
+            caps = catalog.get(m.id)
+            if caps is not None and "capabilities" not in (m.model_extra or {}):
+                m.capabilities = sorted(caps)
     return ModelsOut(
         models=models, provider=provider, pull_supported=provider == "ollama"
     )

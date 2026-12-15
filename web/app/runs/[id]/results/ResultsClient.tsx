@@ -17,6 +17,7 @@
  * "diff vs" peer picker rendering server-side unified diffs in the PR10
  * merged-lane split idiom.
  */
+import { capBadge, modeBadge, type JudgeBadge } from "@/lib/judgeBadges";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -98,24 +99,9 @@ function evalScoredVersion(ev: EventOut): number | null {
   return typeof v === "number" ? v : null;
 }
 
-/** Badge label/tone for a judge mode string. */
-function modeBadge(mode: string): { label: string; tone: "teal" | "amber" | "gray"; title: string } {
-  switch (mode) {
-    case "agentic":
-      return {
-        label: "agentic",
-        tone: "teal",
-        title: "Scored by the agentic judge — a miniloop sandbox read the workspace and wrote scores.json",
-      };
-    case "direct_fallback":
-      return {
-        label: "fallback",
-        tone: "amber",
-        title: "Scored by the direct fallback — a single control-plane LLM call (the eval sandbox failed or was disabled)",
-      };
-    default:
-      return { label: mode, tone: "gray", title: `Judge mode: ${mode}` };
-  }
+/** `eval_scored` checkpoint payload → the evidence ceiling applied. */
+function evalScoredCap(ev: EventOut): unknown {
+  return (ev.payload ?? {}).objective_cap ?? null;
 }
 
 function scoreTone(score: number): "good" | "mid" | "bad" {
@@ -652,6 +638,24 @@ export default function ResultsClient({ runId }: { runId: string }) {
     for (const e of pool) {
       // ascending event id → the latest scoring pass wins per sandbox
       if (e.sandbox_id) m.set(e.sandbox_id, evalScoredMode(e)!);
+    }
+    return m;
+  }, [scoredEvents, selectedVersion]);
+
+  /** sandbox_id → evidence-ceiling badge, from the same scoring pass. With a
+   * judge panel the strictest pass is shown (all passes read one report). */
+  const capBySandbox = useMemo(() => {
+    const pinned =
+      selectedVersion != null
+        ? scoredEvents.filter((e) => evalScoredVersion(e) === selectedVersion)
+        : scoredEvents;
+    const pool = pinned.length ? pinned : scoredEvents;
+    const m = new Map<string, JudgeBadge>();
+    for (const e of pool) {
+      if (!e.sandbox_id) continue;
+      const b = capBadge(evalScoredCap(e));
+      if (b) m.set(e.sandbox_id, b);
+      else m.delete(e.sandbox_id);
     }
     return m;
   }, [scoredEvents, selectedVersion]);
@@ -1353,6 +1357,19 @@ export default function ResultsClient({ runId }: { runId: string }) {
                                 <Badge tone={b.tone} title={b.title}>
                                   {b.label}
                                 </Badge>
+                                {b.note ? <div className="judge-note">{b.note}</div> : null}
+                              </div>
+                            );
+                          })()}
+                          {(() => {
+                            const b = capBySandbox.get(sb.sandbox_id);
+                            if (!b) return null;
+                            return (
+                              <div className="dim-desc">
+                                <Badge tone={b.tone} title={b.title}>
+                                  {b.label}
+                                </Badge>
+                                <div className="judge-note">{b.note}</div>
                               </div>
                             );
                           })()}
@@ -1435,6 +1452,12 @@ export default function ResultsClient({ runId }: { runId: string }) {
 
             {sandboxes.some((sb) => sb.model_checks?.length) ? (
               <Card title="Model grading checks" className="card--flush">
+                <p className="card-note faint">
+                  Pass/fail checks measured on each cell&apos;s raw output. They are
+                  separate from the judge&apos;s rubric scores above, which the judge
+                  assigns without seeing these results — so a check can fail
+                  while a related dimension scores high.
+                </p>
                 <div className="table-wrap">
                   <table className="table">
                     <thead>
