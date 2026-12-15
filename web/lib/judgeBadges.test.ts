@@ -79,6 +79,13 @@ describe("capBadgeFor", () => {
     assert.equal(capBadgeFor([lowered, null])?.label, "capped at 30%");
   });
 
+  test("an unverified panel reports the judge that was actually capped", () => {
+    const base = { ceiling: 0.5, reason: "no tests ran", verified: false };
+    const b = capBadgeFor([{ ...base, capped: [] }, { ...base, capped: ["overall"] }]);
+    assert.equal(b?.label, "unverified");
+    assert.match(b?.note ?? "", /were capped/);
+  });
+
   test("no pass lowered anything: nothing to explain", () => {
     assert.equal(capBadgeFor([untouched, null]), null);
     assert.equal(capBadgeFor([]), null);

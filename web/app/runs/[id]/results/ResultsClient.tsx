@@ -638,18 +638,21 @@ export default function ResultsClient({ runId }: { runId: string }) {
     return m;
   }, [scoredEvents, selectedVersion]);
 
-  /** sandbox_id → evidence-ceiling badge across that cell's scoring passes. */
+  /** sandbox_id → evidence-ceiling badge across that cell's judges. */
   const capBySandbox = useMemo(() => {
-    const caps = new Map<string, unknown[]>();
+    // Latest pass per judge: a re-score replaces that judge's earlier cap,
+    // while panel judges each keep their own.
+    const caps = new Map<string, Map<string, unknown>>();
     for (const e of scoredEventsFor(scoredEvents, selectedVersion)) {
       if (!e.sandbox_id) continue;
-      const list = caps.get(e.sandbox_id) ?? [];
-      list.push(evalScoredCap(e));
-      caps.set(e.sandbox_id, list);
+      const byJudge = caps.get(e.sandbox_id) ?? new Map<string, unknown>();
+      const judge = (e.payload ?? {}).judge_model;
+      byJudge.set(typeof judge === "string" ? judge : "", evalScoredCap(e));
+      caps.set(e.sandbox_id, byJudge);
     }
     const m = new Map<string, JudgeBadge>();
-    for (const [id, list] of caps) {
-      const b = capBadgeFor(list);
+    for (const [id, byJudge] of caps) {
+      const b = capBadgeFor([...byJudge.values()]);
       if (b) m.set(id, b);
     }
     return m;
