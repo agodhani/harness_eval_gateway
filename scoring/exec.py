@@ -120,6 +120,7 @@ def _flat_metrics(outcome: ExecOutcome) -> dict[str, Any]:
                 "failed_tests": tests.get("failed_tests") or [],
                 "test_files": tests.get("test_files", 0),
                 "test_duration_seconds": tests.get("duration_seconds"),
+                "tests_timed_out": bool(tests.get("timed_out")),
             }
         )
         for tail_key in ("stderr_tail", "stdout_tail"):

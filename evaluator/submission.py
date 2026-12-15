@@ -18,7 +18,9 @@ EVALUATOR_FILES = frozenset({
     ANALYSIS_JSON_FILENAME,
     GENERATED_TESTS_DIRNAME,
 })
-_VCS_INTERNALS = {".git", ".hg", ".svn"}
+# Never the agent's work at any depth: VCS internals, and the caches a
+# test run leaves behind (an agent that only ran `pytest` submitted nothing).
+_VCS_INTERNALS = {".git", ".hg", ".svn", ".pytest_cache", "__pycache__"}
 _AIDER_IGNORE_BYTES = 1024
 _AIDER_FILES = {
     ".aider.conf.yml",

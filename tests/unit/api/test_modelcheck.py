@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
@@ -305,3 +306,55 @@ async def test_panel_judges_all_presence_checked(monkeypatch) -> None:
     assert any("evaluator_models[1] 'ghost-b'" in w for w in warnings)
     assert any("evaluator_models[2] 'ghost-c'" in w for w in warnings)
     assert any("evaluator_model 'eval-model'" in w for w in warnings)
+
+
+# ---------------------------------------------------------------------------
+# small local judge — advisory warning
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("3.1B", 3.1), ("134.52M", 0.13452), ("8.3b", 8.3), ("big", None), (None, None), ("-1B", None)],
+)
+def test_params_billion(raw, expected) -> None:
+    got = modelcheck._params_billion(raw)
+    assert got == (pytest.approx(expected) if expected is not None else None)
+
+
+async def test_small_local_judge_warns_but_participants_do_not(monkeypatch) -> None:
+    caps = frozenset({"tools"})
+    _patch_fetch(monkeypatch, {"qwen3:8b": caps, "eval-model": caps, "big-judge": caps})
+    modelcheck._OLLAMA_PARAMS_B.update(
+        {"qwen3:8b": 1.5, "eval-model": 3.1, "big-judge": 8.3}
+    )
+
+    warnings = await modelcheck.validate_run_models(
+        _body(evaluator_models=["eval-model", "big-judge"]), settings=_settings()
+    )
+
+    assert len(warnings) == 1
+    assert "evaluator_model 'eval-model' is a small local model (3.1B" in warnings[0]
+
+
+async def test_ollama_tags_parameter_sizes_are_recorded() -> None:
+    class Client:
+        async def get(self, url):
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {
+                            "name": "qwen2.5-coder:3b",
+                            "capabilities": ["tools"],
+                            "details": {"parameter_size": "3.1B"},
+                        },
+                        {"name": "odd", "details": "nope"},
+                    ]
+                },
+            )
+
+    catalog = await modelcheck._ollama_capabilities(_settings(), Client())
+
+    assert catalog == {"qwen2.5-coder:3b": frozenset({"tools"})}
+    assert modelcheck._OLLAMA_PARAMS_B == {"qwen2.5-coder:3b": 3.1}
