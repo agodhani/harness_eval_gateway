@@ -86,6 +86,12 @@ describe("capBadgeFor", () => {
     assert.match(b?.note ?? "", /were capped/);
   });
 
+  test("one judge without tests does not label a cell another judge verified", () => {
+    const unverified = { ceiling: 0.5, reason: "no tests ran", verified: false, capped: [] };
+    assert.equal(capBadgeFor([unverified, untouched]), null);
+    assert.equal(capBadgeFor([unverified, unverified])?.label, "unverified");
+  });
+
   test("no pass lowered anything: nothing to explain", () => {
     assert.equal(capBadgeFor([untouched, null]), null);
     assert.equal(capBadgeFor([]), null);

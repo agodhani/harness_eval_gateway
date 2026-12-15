@@ -78,15 +78,20 @@ export function scoredEventsFor<E extends { payload?: Record<string, unknown> | 
   return events.filter((e) => versionOf(e) === version);
 }
 
-/** One badge for a cell from each judge's `objective_cap`. A judge panel
- * scores the same evidence, so a judge whose score was lowered explains the
- * merged result even when another judge stayed under the ceiling. */
+/** One badge for a cell from each judge's `objective_cap`: a judge whose
+ * score was lowered explains the merged result even when another judge
+ * stayed under the ceiling. */
 export function capBadgeFor(caps: readonly unknown[]): JudgeBadge | null {
   const lowered = (c: unknown) =>
     !!c &&
     typeof c === "object" &&
     Array.isArray((c as { capped?: unknown }).capped) &&
     ((c as { capped: unknown[] }).capped.length > 0);
-  const pick = caps.find(lowered) ?? caps.find((c) => capBadge(c) !== null);
-  return capBadge(pick);
+  const hit = caps.find(lowered);
+  if (hit) return capBadge(hit);
+  // Each judge generates its own tests, so "no tests ran" describes the
+  // cell only when it holds for every judge that reported.
+  const reported = caps.filter((c) => !!c);
+  const badges = reported.map(capBadge);
+  return badges.length && badges.every((b) => b !== null) ? badges[0] : null;
 }
