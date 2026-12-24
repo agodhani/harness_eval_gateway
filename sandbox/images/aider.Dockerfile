@@ -5,7 +5,7 @@
 # Runs `aider --yes-always --message "<task>"` inside the locked-down
 # `heg-sandbox` network via the python shim `adapters.aider` (writes
 # $HOME/.aider.conf.yml pointing litellm's openai provider at the gateway's
-# /v1/chat/completions — see docs/p25-harness-adapters.md). Aider emits
+# /v1/chat/completions). Aider emits
 # plain text, not JSONL — the shim's translate_text hook maps its status
 # lines onto normalized events. Model traffic via OPENAI_API_BASE — no
 # other egress.

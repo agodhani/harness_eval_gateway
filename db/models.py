@@ -3,8 +3,9 @@
 Status fields are plain strings for now (validated at the API boundary later);
 allowed values are noted per column. Timestamps are timestamptz.
 
-`events` is APPEND-ONLY by convention (AGENTS.md): rows are inserted, never
-updated or deleted — corrections are new events.
+`events` is APPEND-ONLY: rows are inserted, never updated or deleted —
+corrections are new events (enforced by tests/unit/test_repo_invariants.py;
+the one exception is hard-deleting a whole run).
 """
 
 from __future__ import annotations

@@ -414,7 +414,7 @@ class KubernetesRuntime(SandboxRuntime):
             )
             buf.seek(0)
             with tarfile.open(fileobj=buf, mode="r") as tar:
-                tar.extractall(dest, filter=_skip_unsafe)
+                tar.extractall(dest, filter=_skip_unsafe)  # noqa: S202 - data filter
 
     def spawn(self, spec: SandboxSpec) -> SpawnResult:
         name = self.container_name(spec.sandbox_id)

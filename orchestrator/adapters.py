@@ -1,7 +1,7 @@
 """Harness-adapter registry (F2 + Phase 2.5).
 
 Maps the ``adapter`` name in a run's harness config to the adapter module
-implementing the AGENTS.md contract (``image_spec``, ``env``, ``launch``,
+implementing the adapter contract (``image_spec``, ``env``, ``launch``,
 ``translate_events``, ``completion_signal``, plus orchestrator-facing
 ``parse_terminal_state``).
 

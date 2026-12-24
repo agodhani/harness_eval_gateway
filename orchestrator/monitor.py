@@ -60,6 +60,7 @@ from gateway.metering import (
     llm_usage_totals,
     tokens_used,
 )
+from sandbox import seeds
 from sandbox.runtime import SandboxRuntime
 
 from . import state_machine
@@ -521,7 +522,7 @@ def baseline_dir(
             return Path(prev.artifact_path) / "workspace"
         return None
     if hc.get("seed_sha"):
-        return Path(runtime.state_dir).parent / "seeds" / str(run_id) / "content"
+        return seeds.run_seed_content_dir(runtime.state_dir, run_id)
     return None
 
 

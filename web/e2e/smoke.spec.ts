@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
  *
  * Asserts the app boots and the home page renders its scaffold content.
  * Extend with route-level checks as pages land (F1 submit form, F6 timeline,
- * F8 results — see FEATURE_MAP.md).
+ * F8 results).
  */
 test.describe("smoke", () => {
   test("home page returns 200 and renders scaffold content", async ({ page }) => {

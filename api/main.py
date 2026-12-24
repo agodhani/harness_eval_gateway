@@ -1,8 +1,7 @@
 """FastAPI control-plane app factory.
 
-Feature routers (runs, events, results, ...) are added per FEATURE_MAP.md;
-the web UI calls them under `/api/*` (Next.js rewrites or a router prefix —
-decided in F1).
+Feature routers (runs, events, results, ...) live in `api/routers/`; the web
+UI calls them under `/api/*`.
 
 Lifespan runs ``orchestrator.runner.startup_sweep`` on boot (reconcile DB
 state after an api restart — in-process tasks die with the process) and
@@ -10,6 +9,7 @@ state after an api restart — in-process tasks die with the process) and
 starts/stops the artifact-preview TTL reaper (F12).
 """
 
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -20,6 +20,7 @@ from api.routers import (
     analytics,
     bedrock,
     events,
+    flightdeck,
     harnesses,
     health,
     models,
@@ -39,7 +40,7 @@ from orchestrator import runner
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await runner.startup_sweep()
     preview.start_reaper()
     yield
@@ -64,6 +65,7 @@ def create_app() -> FastAPI:
     app.include_router(harnesses.router)
     app.include_router(models.router)
     app.include_router(bedrock.router)
+    app.include_router(flightdeck.router)
     app.include_router(events.router)
     app.include_router(runs.router)
     app.include_router(sandboxes.router)

@@ -19,6 +19,7 @@ import {
   addNextPrompt,
   extendBudget,
   followUpOf,
+  getFlightdeckStatus,
   getRun,
   getRunResults,
   runModels,
@@ -31,7 +32,7 @@ import {
   type RunResults,
   type SandboxOut,
 } from "@/lib/api";
-import { formatTs, shortId, truncate } from "@/lib/format";
+import { formatDuration, formatTs, shortId, truncate } from "@/lib/format";
 import {
   consumeRunWarnings,
   specFromRun,
@@ -309,6 +310,41 @@ function RubricView({
 // main client component
 // ---------------------------------------------------------------------------
 
+/** Rubric drafting is one model call with no intermediate output, so the
+ * only honest progress signal is how long it has been running. */
+function DraftingRubric({ since }: { since: string }) {
+  const [elapsed, setElapsed] = useState<number | null>(null);
+  useEffect(() => {
+    const start = Date.parse(since);
+    if (!Number.isFinite(start)) return;
+    const tick = () => setElapsed(Math.max(0, Date.now() - start));
+    const first = setTimeout(tick, 0);
+    const t = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(t);
+    };
+  }, [since]);
+  const secs = elapsed === null ? null : Math.floor(elapsed / 1000) * 1000;
+  return (
+    <div className="stack">
+      <Loading
+        label={
+          secs === null
+            ? "Drafting rubric via the gateway…"
+            : `Drafting rubric via the gateway — ${secs < 60_000 ? `${secs / 1000}s` : formatDuration(secs)} elapsed`
+        }
+      />
+      <p className="note-dim">
+        The run model writes the rubric in a single call; nothing else happens
+        until it returns. Hosted models take seconds. A local model on CPU can
+        take several minutes, and a slow call is retried automatically. This
+        page updates by itself when the draft is ready for your review.
+      </p>
+    </div>
+  );
+}
+
 export default function RunDetailClient({ runId }: { runId: string }) {
   const router = useRouter();
   const [runData, setRunData] = useState<RunOut | null>(null);
@@ -348,6 +384,20 @@ export default function RunDetailClient({ runId }: { runId: string }) {
   const [nextPromptText, setNextPromptText] = useState("");
   const [sendingNext, setSendingNext] = useState(false);
   const [nextPromptError, setNextPromptError] = useState<string | null>(null);
+
+  // Optional Flightdeck bridge — the link only shows when it is configured.
+  const [flightdeckEnabled, setFlightdeckEnabled] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    getFlightdeckStatus()
+      .then((status) => {
+        if (!cancelled) setFlightdeckEnabled(status.enabled);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const refresh = useCallback(
     async (silent = true) => {
@@ -568,7 +618,7 @@ export default function RunDetailClient({ runId }: { runId: string }) {
     if (!rubric) return;
     if (
       !window.confirm(
-        "Approve this rubric and launch the sandboxes? This freezes the rubric and cannot be undone.",
+        "Approve this rubric and launch the run? The run starts now, or queues if another run is active, and is scored against this version. You can still edit the rubric and re-score from the results page afterwards.",
       )
     ) {
       return;
@@ -676,6 +726,11 @@ export default function RunDetailClient({ runId }: { runId: string }) {
           <Link href={`/runs/${run.id}/analysis`} className="btn btn--sm">
             Analysis →
           </Link>
+          {flightdeckEnabled ? (
+            <Link href={`/runs/${run.id}/flightdeck`} className="btn btn--sm">
+              Flightdeck →
+            </Link>
+          ) : null}
           {isTerminal(run.status) ? (
             <>
               <button
@@ -1141,7 +1196,7 @@ export default function RunDetailClient({ runId }: { runId: string }) {
         >
           {rubric === null ? (
             run.status === "submitted" ? (
-              <Loading label="Drafting rubric via the gateway — this can take a minute on small models…" />
+              <DraftingRubric since={run.created_at} />
             ) : (
               <EmptyState>No rubric for this run.</EmptyState>
             )

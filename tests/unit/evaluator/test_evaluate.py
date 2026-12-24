@@ -1253,3 +1253,35 @@ async def test_evaluate_failure_event_names_judge(
         if e.payload.get("phase") == "eval_scores_failed"
     )
     assert err.payload["judge_model"] == "judge-b"
+
+
+async def test_unverified_python_submission_scores_are_capped(
+    seeded, session_factory, monkeypatch
+) -> None:
+    """Wiring: the persisted rows carry the objective ceiling, not the
+    judge's raw 8/6/7, when exec measured the workspace and no test ran."""
+    import evaluator.evaluate as ev
+    from scoring.models import AnalysisReport, SignalReport
+
+    report = AnalysisReport(
+        signals=[
+            SignalReport(
+                name="exec", metrics={"build_ok": True, "tests_detected": False}
+            )
+        ]
+    )
+    monkeypatch.setattr(ev, "_collect_analysis", lambda ws: report)
+
+    rows = await _eval(seeded, session_factory, FakeRuntime())
+
+    assert {r.dimension: r.score for r in rows} == {
+        "functional_requirements": 5.0,
+        "code_quality": 5.0,
+        "overall": 5.0,
+    }
+    scored = next(
+        e for e in _events_in_db(session_factory)
+        if e.payload.get("phase") == "eval_scored"
+    )
+    assert scored.payload["objective_cap"]["verified"] is False
+    assert scored.payload["overall"] == 5.0

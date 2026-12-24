@@ -25,8 +25,10 @@ COPY adapters/ /opt/miniloop/adapters/
 COPY sandbox/images/done /usr/local/bin/done
 RUN chmod +x /usr/local/bin/done
 
-# httpx is miniloop's only external dependency.
-RUN pip install --no-cache-dir httpx
+# httpx is miniloop's only external dependency. pytest is for the agent:
+# coding tasks say "run the tests", and without it every `pytest` call exits
+# 127 until the stuck-loop rule ends the cell.
+RUN pip install --no-cache-dir httpx "pytest>=8,<9"
 
 # Unprivileged agent user; /workspace is the bind-mounted task workspace.
 RUN useradd -m agent && mkdir -p /workspace && chown agent /workspace

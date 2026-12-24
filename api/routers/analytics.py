@@ -22,7 +22,8 @@
   ``test_execution`` counts as activity proxies so the mix is non-zero.
   ``skill_calls.by_skill`` keys on the invocation payload ``name``.
 - plain counts for ``shell_command`` / ``file_op`` / ``test_execution`` /
-  ``error``; ``wall_clock_seconds`` = max−min event ts for the sandbox.
+  ``error``; ``wall_clock_seconds`` = the sandbox's own started→finished
+  span (max−min participant event ts when a stamp is missing).
 - ``empty_workspace`` flags sandboxes whose monitor-side finalize found a
   workspace with no real files (``sandbox_finalized`` payload /
   ``stage="empty_workspace"`` warning — see orchestrator/monitor.py).
@@ -499,6 +500,16 @@ def get_run_analytics(
         book.price_for(explicit_key) if explicit_key else None
     )
 
+    # The cell's own run time. The event span is only the fallback: it also
+    # covers the wait for sibling cells before judging starts.
+    wall_clock: dict[UUID, float] = {}
+    for sb in sandboxes:
+        if sb.started_at is not None and sb.finished_at is not None:
+            span = max(0.0, (sb.finished_at - sb.started_at).total_seconds())
+        else:
+            span = participant[sb.id].wall_clock_seconds()
+        wall_clock[sb.id] = round(span, 3)
+
     out: list[SandboxAnalytics] = []
     for sb in sandboxes:
         agg = participant[sb.id]
@@ -520,7 +531,7 @@ def get_run_analytics(
                 # state event when the column wasn't updated.
                 terminal_reason=sb.terminal_reason or agg.last_terminal_state,
                 empty_workspace=sb.id in empty_ws,
-                **_agg_metrics(agg),
+                **{**_agg_metrics(agg), "wall_clock_seconds": wall_clock[sb.id]},
                 estimated_cost_usd=(
                     round(
                         estimate_cost_usd(
@@ -555,9 +566,7 @@ def get_run_analytics(
     model_wall_clock: dict[str, float] = {}
     for sb in sandboxes:
         m = sb_model[sb.id]
-        model_wall_clock[m] = model_wall_clock.get(m, 0.0) + round(
-            participant[sb.id].wall_clock_seconds(), 3
-        )
+        model_wall_clock[m] = model_wall_clock.get(m, 0.0) + wall_clock[sb.id]
 
     models_out: list[ModelAnalytics] = []
     for model in ordered_models:
@@ -634,7 +643,7 @@ def get_run_analytics(
         price = book.price_for(price_key)
         metrics = _agg_metrics(agg)
         metrics["wall_clock_seconds"] = round(
-            sum(participant[sb.id].wall_clock_seconds() for sb in members), 3
+            sum(wall_clock[sb.id] for sb in members), 3
         )
         scores = [overall_by_sandbox[sb.id] for sb in members if sb.id in overall_by_sandbox]
         cells_out.append(

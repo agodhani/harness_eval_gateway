@@ -92,6 +92,8 @@ class ParsedScores:
 
     entries: list[ScoreEntry] = field(default_factory=list)
     overall: float | None = None
+    #: True when ``overall`` was computed from ``entries``, not judge-stated.
+    overall_synthesized: bool = False
     summary: str = ""
     warnings: list[str] = field(default_factory=list)
 
@@ -253,7 +255,7 @@ def rubric_dimension_scales(
     return out
 
 
-def _synthesized_overall(
+def synthesized_overall(
     entries: list[ScoreEntry],
     scales: dict[str, tuple[float, float, float]] | None,
 ) -> float:
@@ -412,7 +414,8 @@ def parse_scores_json(
     elif overall is None and "overall" in obj:
         parsed.warnings.append("'overall' is not numeric — ignored")
     if parsed.overall is None:
-        parsed.overall = _synthesized_overall(parsed.entries, dimension_scales)
+        parsed.overall = synthesized_overall(parsed.entries, dimension_scales)
+        parsed.overall_synthesized = True
         reason = (
             "overall discarded with off-rubric scores"
             if overall is not None else "overall missing"

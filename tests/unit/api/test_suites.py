@@ -880,3 +880,50 @@ def test_suite_run_fans_out_evaluator_panel(api) -> None:
         for run in children:
             assert run.config["evaluator_models"] == ["judge-a", "judge-b"]
             assert run.config["evaluator_model"] == "judge-a"
+
+
+def test_unscored_cell_zero_keeps_eval_error_and_yields_to_rescore(api) -> None:
+    """The checker 0 on a cell no judge scored shows as overall 0 with the
+    eval failure still flagged; a later judge verdict replaces it outright."""
+    with api.session_factory() as s:
+        run = Run(task_prompt="p", model_name="m1", config={}, status="done")
+        s.add(run)
+        s.flush()
+        sb = Sandbox(
+            run_id=run.id, name="cell", harness_config={}, status="done",
+            terminal_reason="agent_done",
+        )
+        s.add(sb)
+        s.flush()
+        s.add(
+            Score(
+                sandbox_id=sb.id, dimension="overall", score=0.0, seq=1,
+                rationale="Evaluation failed", source="checker",
+            )
+        )
+        s.add(
+            Event(
+                run_id=run.id, sandbox_id=sb.id, source="evaluator",
+                type="error", payload={"phase": "eval_failed", "attempts": 2},
+            )
+        )
+        s.commit()
+        run_id, sb_id = run.id, sb.id
+
+    out = api.client.get(f"/api/runs/{run_id}/results").json()["sandboxes"][0]
+    assert out["overall"]["score"] == 0.0
+    assert out["overall"]["source"] == "checker"
+    assert out["eval_error"] is not None
+
+    with api.session_factory() as s:
+        s.add(
+            Score(
+                sandbox_id=sb_id, dimension="overall", score=8.0, seq=2,
+                rationale="re-scored", judge_model="m1",
+            )
+        )
+        s.commit()
+    out = api.client.get(f"/api/runs/{run_id}/results").json()["sandboxes"][0]
+    assert out["overall"]["score"] == 8.0
+    assert out["overall"]["source"] == "llm"
+    assert out["eval_error"] is None

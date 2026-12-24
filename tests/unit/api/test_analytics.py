@@ -1336,3 +1336,25 @@ def test_trial_sandbox_rows_carry_cell_and_index(
     assert len({r["cell"] for r in a_rows}) == 1  # one shared cell key
     b_rows = [rows[str(sid)] for sid in trialed_run["b"]]
     assert a_rows[0]["cell"] != b_rows[0]["cell"]
+
+
+def test_wall_clock_is_the_sandbox_span_not_the_wait_for_siblings(
+    client: TestClient, session_factory, analytics_run
+) -> None:
+    """A cell that ran 2 minutes reports 2 minutes, even when its last
+    pre-judge event landed 9 minutes in (it waited on a slower sibling)."""
+    from datetime import UTC, datetime, timedelta
+
+    from db.models import Sandbox
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    with session_factory() as s:
+        sb = s.get(Sandbox, analytics_run["sb1"])
+        sb.started_at = start
+        sb.finished_at = start + timedelta(seconds=120)
+        s.commit()
+    body = _get(client, analytics_run["run_id"])
+    sb1 = next(
+        x for x in body["sandboxes"] if x["sandbox_id"] == str(analytics_run["sb1"])
+    )
+    assert sb1["wall_clock_seconds"] == pytest.approx(120.0)

@@ -1,6 +1,6 @@
 """Run + sandbox state machines (F2).
 
-Allowed transitions mirror the lifecycle in AGENTS.md / docs/orchestrator-plan.md:
+Allowed transitions:
 
     run:     submitted → rubric_review → [queued →] provisioning → running
              → evaluating → done | failed | cancelled
