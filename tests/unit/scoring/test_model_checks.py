@@ -296,3 +296,17 @@ def test_a2ui_multiple_choice_requires_labeled_options_with_values(options, expe
     assert passed is expected
     if not expected:
         assert "MultipleChoice.options" in detail
+
+
+def test_json_check_says_when_only_a_code_fence_broke_it():
+    """A fenced answer still fails (the output is not raw JSON), but the
+    reason names the fence so a 10/10 format score next to it is explicable."""
+    check = MODEL_CHECKS.validate_python([{"name": "Valid JSON", "check": "json"}])
+    fenced = '```json\n{"a": 1}\n```\n'
+    [(_, _, passed, detail)] = measure_checks(check, fenced, "")
+    assert passed is False
+    assert "Markdown code fence" in detail
+    [(_, _, passed, detail)] = measure_checks(check, "```json\n{oops}\n```", "")
+    assert (passed, detail) == (False, "output is not a valid JSON document")
+    [(_, _, passed, detail)] = measure_checks(check, "Here: {\"a\": 1}", "")
+    assert (passed, detail) == (False, "output is not a valid JSON document")

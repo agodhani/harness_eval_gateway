@@ -100,3 +100,17 @@ describe("modelsPayload", () => {
     assert.deepEqual(modelsPayload([]), { model_name: "", models: null });
   });
 });
+
+describe("modelsWithoutTools", () => {
+  test("only models that report capabilities without tools are excluded", async () => {
+    const { modelsWithoutTools } = await import("./modelRows.ts");
+    assert.deepEqual(
+      modelsWithoutTools([
+        { id: "smollm2:135m", capabilities: ["completion"] },
+        { id: "qwen2.5-coder:3b", capabilities: ["completion", "tools"] },
+        { id: "hosted/unknown" },
+      ]),
+      ["smollm2:135m"],
+    );
+  });
+});

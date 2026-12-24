@@ -161,6 +161,16 @@ async def list_models(
         if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]
     ]
     provider = resp.headers.get("x-heg-provider")
+    if provider == "ollama":
+        # /v1/models carries no capabilities; the submit form needs them to
+        # keep models without tool support out of pickers that require it.
+        from api.modelcheck import _catalog_for
+
+        catalog = await _catalog_for(settings, "ollama") or {}
+        for m in models:
+            caps = catalog.get(m.id)
+            if caps is not None and "capabilities" not in (m.model_extra or {}):
+                m.capabilities = sorted(caps)
     return ModelsOut(
         models=models, provider=provider, pull_supported=provider == "ollama"
     )
@@ -200,5 +210,10 @@ async def pull_model(body: ModelPullIn, client: GatewayClient) -> StreamingRespo
                 yield chunk
         finally:
             await resp.aclose()
+            # The catalog just changed: the next listing and submit check
+            # must see the pulled model's capabilities, not a stale miss.
+            from api.modelcheck import reset_catalog_cache
+
+            reset_catalog_cache()
 
     return StreamingResponse(_aiter(), media_type="application/x-ndjson")
