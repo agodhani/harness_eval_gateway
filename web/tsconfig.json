@@ -20,7 +20,9 @@
       }
     ],
     "paths": {
-      "@/*": ["./*"]
+      "@/*": ["./*"],
+      "@flightdeck/contracts": ["./flightdeck/vendor/contracts/index.ts"],
+      "@flightdeck/contracts/fixtures": ["./flightdeck/vendor/contracts/fixtures.ts"]
     }
   },
   "include": [

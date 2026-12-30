@@ -128,7 +128,16 @@ def test_source_does_not_point_at_missing_docs() -> None:
         pytest.skip("not a git checkout")
     tracked = listing.stdout.split("\0")
     cited = re.compile(r"(?<![\w/.-])((?:docs/[\w-]+|FEATURE_MAP)\.md)\b")
-    skip = ("skillpacks/", "task_presets/", "tests/", "audit/", ".agents/", "uv.lock")
+    # web/flightdeck/vendor/ is a generated copy of agent-gateway; its docs/ paths are that repo's.
+    skip = (
+        "skillpacks/",
+        "task_presets/",
+        "tests/",
+        "audit/",
+        ".agents/",
+        "uv.lock",
+        "web/flightdeck/vendor/",
+    )
     stale = []
     for rel in tracked:
         path = ROOT / rel

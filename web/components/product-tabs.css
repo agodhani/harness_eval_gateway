@@ -1,0 +1,68 @@
+/* Product bar — self-contained (no theme variables) so it renders the same
+   above Harness Eval and above the vendored Flightdeck UI. */
+:root {
+  --gw-bar-h: 40px;
+}
+.gw-bar {
+  box-sizing: border-box;
+  height: var(--gw-bar-h);
+  display: flex;
+  align-items: stretch;
+  gap: 1.5rem;
+  padding: 0 1.25rem;
+  background: #060708;
+  border-bottom: 1px solid #1b2024;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1;
+}
+.gw-bar a {
+  text-decoration: none;
+}
+.gw-bar__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  color: #e9ecee;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.gw-bar__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid #2a3138;
+  font-size: 11px;
+}
+.gw-bar__tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+.gw-bar__tab {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.75rem;
+  color: #9aa4ad;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.gw-bar__tab:hover {
+  color: #e9ecee;
+}
+.gw-bar__tab[aria-current="page"] {
+  color: #e9ecee;
+}
+.gw-bar__tab--eval[aria-current="page"] {
+  border-bottom-color: #c8f04a;
+}
+.gw-bar__tab--flightdeck[aria-current="page"] {
+  border-bottom-color: #a5b4fc;
+}
+.gw-bar__tab:focus-visible,
+.gw-bar__brand:focus-visible {
+  outline: 2px solid #a5b4fc;
+  outline-offset: -2px;
+}
